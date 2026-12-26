@@ -124,7 +124,7 @@ if (-not (Test-Path -LiteralPath $Sdk)) {
 }
 $Common = @('/nologo','/platform:x64','/target:winexe','/codepage:65001','/optimize+','/warnaserror+',
     "/win32manifest:$PSScriptRoot\Desktop.manifest",'/reference:System.Web.Extensions.dll','/reference:System.Security.dll')
-& $Compiler @Common "/win32icon:$ServerIcon" "/resource:$Cache\QijuServer.png,Qiju.Header.png" "/out:$ServerDir\栖居管理服务端.exe" "$PSScriptRoot\Shortcut.cs" "$PSScriptRoot\Common.cs" "$PSScriptRoot\Server.cs"
+& $Compiler @Common "/win32icon:$ServerIcon" "/resource:$Cache\QijuServer.png,Qiju.Header.png" "/out:$ServerDir\栖居管理服务端.exe" "$PSScriptRoot\Shortcut.cs" "$PSScriptRoot\Common.cs" "$PSScriptRoot\Server.cs" "$PSScriptRoot\Server.Portable.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居管理服务端.exe.' }
 . "$PSScriptRoot\ClientBundle.ps1"
 $signer = Get-HousePublisher

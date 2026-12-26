@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param(
     [string]$PublicKey = (Join-Path $HOME '.zpb\issuer\main.pub.pem'),
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$GetInventory
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -96,6 +97,7 @@ try {
         if ($hash -ne (Get-FileHash -LiteralPath $client[$name]).Hash) { throw "Client bundle differs from desktop files: $name" }
     }
 } finally { $sha.Dispose(); $bundle.Dispose() }
+if ($GetInventory) { return $server }
 if ($CheckOnly) { Write-Output 'Production package inputs are ready.'; return }
 
 # Keep both local launch paths, but distribute only the server ZIP. Its client/ directory is portable.

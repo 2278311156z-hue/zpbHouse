@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="zh-cn" Codepage="936" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}欢迎安装栖居管理系统</String>
+  <String Id="WelcomeDlgDescription">在门店主机上安装服务端和本机客户端。&#13;&#10;服务随开机自动启动，无需登录 Windows。&#13;&#10;员工电脑可从主机下载客户端。</String>
+  <String Id="InstallDirDlgTitle">{\WixUI_Font_Title}选择安装位置</String>
+  <String Id="InstallDirDlgDescription">建议使用默认位置，或选择仅管理员可写的本机目录。</String>
+  <String Id="InstallDirDlgFolderLabel">程序将安装在此目录下的 HouseServer 文件夹中。业务数据和备份单独保存，卸载时保留。</String>
+  <String Id="VerifyReadyDlgInstallTitle">{\WixUI_Font_Title}准备安装</String>
+  <String Id="VerifyReadyDlgInstallText">将创建桌面和开始菜单快捷方式，并启动栖居后台服务。&#13;&#10;&#13;&#10;数据和备份保存在 [CommonAppDataFolder]QijuHouse。&#13;&#10;&#13;&#10;升级会短暂停服，请先通知员工保存工作并退出客户端。</String>
+  <String Id="VerifyReadyDlgRemoveText">将停止服务并移除程序和快捷方式。房源、用户、照片、租约、软件授权和备份仍保留在本机。&#13;&#10;&#13;&#10;请先通知员工保存工作，并退出所有客户端。</String>
+  <String Id="ExitDialogTitle">{\WixUI_Font_Bigger}栖居管理系统</String>
+  <String Id="ExitDialogDescription">操作已完成。点击“完成”退出向导。</String>
+</WixLocalization>

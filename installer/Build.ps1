@@ -1,0 +1,90 @@
+﻿[CmdletBinding()]
+param(
+    [string]$PublicKey = (Join-Path $HOME '.zpb\issuer\main.pub.pem'),
+    [ValidatePattern('^\d{1,3}\.\d{1,3}\.\d{1,5}$')]
+    [string]$Version = '1.1.1',
+    [switch]$Offline
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$tools = Join-Path $root '.tools'
+$wix = Join-Path $tools 'wix314'
+$work = Join-Path $tools 'msi-build'
+$desktop = Join-Path $root 'desktop'
+$icons = Join-Path $desktop '.cache'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$null = New-Item -ItemType Directory -Force -Path $work,(Join-Path $root 'release')
+$zip = Join-Path $tools 'wix314-binaries.zip'
+if (!(Test-Path -LiteralPath $zip)) {
+    if ($Offline) { throw 'Run the installer build once online to cache WiX 3.14.1.' }
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile "$zip.download"
+    Move-Item -LiteralPath "$zip.download" -Destination $zip
+}
+if ((Get-FileHash -LiteralPath $zip).Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') {
+    throw "Wrong WiX 3.14.1 archive: $zip"
+}
+if (!(Test-Path -LiteralPath "$wix\light.exe")) { Expand-Archive -LiteralPath $zip -DestinationPath $wix -Force }
+
+# Consume the production allowlist, never a live installation or an entire release folder.
+$inventory = & "$root\Package.ps1" -PublicKey $PublicKey -GetInventory
+& "$PSScriptRoot\Artwork.ps1" -OutputDirectory $work
+$options = @('/nologo','/target:winexe','/optimize+','/warnaserror+','/platform:x64','/codepage:65001',
+    '/reference:System.ServiceProcess.dll','/reference:System.Web.Extensions.dll',"/win32icon:$icons\QijuServer.ico")
+& $compiler @options "/out:$work\Qiju.Service.exe" "$PSScriptRoot\ServiceHost.cs"
+if ($LASTEXITCODE) { throw 'Service host build failed.' }
+$console = Join-Path $work '栖居管理服务端.exe'
+& $compiler @options "/out:$console" "/win32manifest:$desktop\Desktop.manifest" "/resource:$icons\QijuServer.png,Qiju.Header.png" "$desktop\Common.cs" "$desktop\Server.cs" "$PSScriptRoot\ServiceConsole.cs"
+if ($LASTEXITCODE) { throw 'Console build failed.' }
+$client = $inventory['client\栖居管理系统.exe']
+$inventory.Remove('栖居管理服务端.exe')
+$inventory.Remove('client\栖居管理系统.exe')
+
+# Stable payload IDs for maintenance, even when the runtime file order changes.
+function Get-PayloadId([string]$name) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($name))).Replace('-','').Substring(0,32) }
+    finally { $sha.Dispose() }
+}
+$productId = [Guid]::Parse((Get-PayloadId "QijuHouseServer-$Version")).ToString()
+$folders = @{''='HouseRoot'}
+$writer = [Text.StringBuilder]::new()
+$null = $writer.AppendLine('<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"><Fragment>')
+foreach ($path in $inventory.Keys) {
+    $parent = ''
+    $parts = $path.Split('\')
+    for ($i=0; $i -lt $parts.Length - 1; $i++) {
+        $sub = ($parts[0..$i] -join '\')
+        if (!$folders.ContainsKey($sub)) {
+            $folders[$sub] = if ($sub -eq 'client') { 'ClientDir' } else { 'D' + (Get-PayloadId $sub) }
+            $null = $writer.AppendLine(('<DirectoryRef Id="{0}"><Directory Id="{1}" Name="{2}"/></DirectoryRef>' -f
+                $folders[$parent],$folders[$sub],[Security.SecurityElement]::Escape($parts[$i])))
+        }
+        $parent = $sub
+    }
+}
+$null = $writer.AppendLine('<ComponentGroup Id="HouseFiles">')
+foreach ($path in $inventory.Keys) {
+    $id = Get-PayloadId $path
+    $name = [Security.SecurityElement]::Escape([IO.Path]::GetFileName($path))
+    $null = $writer.AppendLine(('<Component Id="C{0}" Directory="{1}" Guid="*" Win64="yes"><File Id="F{0}" Name="{2}" Source="{3}" KeyPath="yes"/></Component>' -f
+        $id,$folders[[IO.Path]::GetDirectoryName($path)],$name,[Security.SecurityElement]::Escape($inventory[$path])))
+}
+$null = $writer.AppendLine('</ComponentGroup></Fragment></Wix>')
+[IO.File]::WriteAllText("$work\Payload.wxs",$writer.ToString(),[Text.UTF8Encoding]::new($true))
+
+$output = Join-Path $root "release\栖居管理系统-服务端安装包-$Version-x64.msi"
+Push-Location -LiteralPath $work
+try {
+    & "$wix\candle.exe" -nologo -arch x64 "-dWork=$work" "-dIcons=$icons" "-dClient=$client" "-dProductId=$productId" "-dVersion=$Version" "$PSScriptRoot\Product.wxs" "$PSScriptRoot\Wizard.wxs" Payload.wxs
+    if ($LASTEXITCODE) { throw 'MSI source compilation failed.' }
+    & "$wix\light.exe" -nologo -ext WixUIExtension -ext WixUtilExtension -cultures:zh-cn -loc "$PSScriptRoot\zh-cn.wxl" -cc "$work\cab" -reusecab -out Qiju.msi Product.wixobj Wizard.wixobj Payload.wixobj
+    if ($LASTEXITCODE) { throw 'MSI link failed.' }
+    $portable = Join-Path $root 'release\HouseServer-Windows-x64.zip'
+    if (Test-Path -LiteralPath $portable) {
+        & "$PSScriptRoot\tests\Test-Installer.ps1" -Msi "$work\Qiju.msi" -Zip $portable -Wix $wix
+    }
+    Copy-Item -LiteralPath "$work\Qiju.msi" -Destination $output -Force
+    Copy-Item -LiteralPath "$PSScriptRoot\安装版使用说明.txt" -Destination (Join-Path $root 'release\栖居管理系统-安装版使用说明.txt') -Force
+    Get-Item -LiteralPath $output | Select-Object FullName,Length
+} finally { Pop-Location }

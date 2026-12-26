@@ -4,6 +4,8 @@ param(
     [string]$PublicKeyDir = (Join-Path $HOME '.zpb\issuer'),
     [switch]$SkipInstall,
     [switch]$Offline,
+    [switch]$WithInstaller,
+    [string]$InstallerVersion = '1.1.1',
     [switch]$PreviewOnly,
     [switch]$ReleaseOnly
 )
@@ -50,4 +52,7 @@ if (!$PreviewOnly) {
     & $wrapper @mavenArgs -f server/pom.xml clean verify '-Dhouse.mode=prod' "-Dhouse.keys=$PublicKeyDir"
     if ($LASTEXITCODE) { throw 'Production server build or tests failed.' }
     & "$PSScriptRoot\Package.ps1" -PublicKey $public
+    if ($WithInstaller) {
+        & "$PSScriptRoot\installer\Build.ps1" -PublicKey $public -Version $InstallerVersion -Offline:$Offline
+    }
 }

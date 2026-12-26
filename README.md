@@ -16,13 +16,21 @@ Windows x64 1.1 试用版，适合小团队在同一可信局域网中维护自�
 
 员工首次登录可直接使用，随时可从头像菜单修改密码。演示数据保存在本项目的 `.demo/data`，重启保留改动。演示使用独立应用编号、密钥、测试授权与 15 套虚构房源。请勿在这里登记真实信息或粘贴正式授权码。演示只监听本机，关闭客户端后可双击 **停止房管演示.cmd** 关闭后台。演示启动依赖同级 zpbLicense 项目中的 Node 工具，正式包不依赖开发目录。
 
-## 统一安装包与原位更新
+## Windows 标准安装版
 
-唯一发布包为 [HouseServer-Windows-x64.zip](release/HouseServer-Windows-x64.zip)，包含服务端和完整的 `HouseServer\client` 客户端。以后在同一路径更新。项目本机在原目录提供 `release\HouseServer\栖居管理服务端.exe` 和 `release\HouseClient\栖居管理系统.exe` 两个启动入口。
+新客户在一台常开的 64 位 Windows 主机上运行 [服务端安装包](release/栖居管理系统-服务端安装包-1.1.1-x64.msi)，确认管理员权限。安装完成后点击 **打开客户端**，创建管理员并激活。员工从这台主机的 **复制下载链接** 下载客户端。详见[安装版使用说明](installer/安装版使用说明.txt)。
+
+安装版注册 Windows 服务 `QijuHouseServer`，默认开机启动，无需登录。控制台仅用于查看和管理后台服务，退出控制台不会停服。控制台中的 **开机自动启动服务** 可改为手动启动。安装版数据在 `%ProgramData%\QijuHouse`，自动备份在其 `backups` 子目录，升级与卸载保留。安装、升级前请备份并通知所有人保存工作。原免安装版用户请先按说明迁移，避免启动两个服务。
+
+使用 `.\Build.ps1 -ReleaseOnly -WithInstaller -InstallerVersion 1.1.1` 构建免安装版和 MSI。已有成套正式构建产物时可单独执行 `.\installer\Build.ps1`，不必停止免安装版。构建脚本从生产文件清单取材，首次下载并校验 WiX 3.14.1，缓存齐备后支持 `-Offline`。每次对外发布新 MSI 请递增三段式版本号。运行 `.\installer\tests\Test-Host.ps1` 可在独立目录和临时端口测试服务进程。安装程序自检会解包并比对文件、检查服务、启动方式、升级和保留规则。发布前请在独立 Windows 测试机验证管理员安装、实际重启、内网连接及卸载重装。
+
+## 免安装版与原位更新
+
+免安装包 [HouseServer-Windows-x64.zip](release/HouseServer-Windows-x64.zip) 包含服务端和完整的 `HouseServer\client` 客户端。以后在同一路径更新。项目本机在原目录提供 `release\HouseServer\栖居管理服务端.exe` 和 `release\HouseClient\栖居管理系统.exe` 两个启动入口。
 
 升级前保存工作，退出客户端，在服务端托盘选择 **停止服务并退出**，然后备份数据目录。将压缩包解压到原来放置 HouseServer 文件夹的位置，覆盖程序文件。使用原电脑、原 Windows 账号启动服务，首次启动会自动补建查询索引，沿用授权、账号、房源编号、照片与跟进记录。其他电脑首次升级到支持内网更新的版本时，请退出原客户端，从服务端下载并完整解压一次。此后可以在客户端内更新。
 
-## 局域网部署
+## 免安装版局域网部署
 
 1. 选择一台固定内网地址、平时常开的 Windows 电脑。将 `release/HouseServer-Windows-x64.zip` 完整解压，保留 app、client、runtime 文件夹。双击 **栖居管理服务端.exe**。内置 Java 和 SQLite，无需单独安装。可选登录 Windows 后自启并最小化到托盘，退出 Windows 账号会中断服务。
 2. 在服务器上点 **打开客户端**，通过本机地址创建首位管理员，记录手机号及密码。未激活时先进入软件授权。当前没有预置生产账号，请妥善保管最后一个管理员的登录信息。
