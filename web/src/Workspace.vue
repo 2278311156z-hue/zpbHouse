@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import {ref, shallowRef,computed,watch,onMounted,onBeforeUnmount} from 'vue'
-import {Plus,RefreshCw,Trash2,Search,SlidersHorizontal,ChevronLeft,ChevronRight,Images,ImageOff,ArchiveRestore,HousePlus,ArrowUpDown,X,MessageSquareText} from '@lucide/vue'
-import {api,type House,type HousePage,type HouseOptions,type Person,session,toast,explain,dateText,formatMoney,address,cover,photoUrl,recent,statuses,blank,alertText} from './api'
+import {Plus,Trash2,Search,SlidersHorizontal,ChevronLeft,ChevronRight,ArchiveRestore,HousePlus,ArrowUpDown,X,MessageSquareText} from '@lucide/vue'
+import {api,type House,type HousePage,type HouseOptions,type Person,session,toast,explain,dateText,formatMoney,address,recent,statuses,blank,alertText} from './api'
 import Details from './Details.vue'
-import PhotoViewer from './PhotoViewer.vue'
 import ExcelTools from './ExcelTools.vue'
 import Modal from './Modal.vue'
 import {getDirectory,type Directory,type Selection} from './addresses'
@@ -13,19 +12,9 @@ const emit=defineEmits<{'clear-selection':[]}>()
 
 const tabs=['全部房源',...statuses]
 const tab=ref(tabs[0]),q=ref(''),more=ref(false),trash=ref(false)
-const size=ref(10),notice=ref(''),deleting=ref<House>(),saving=ref(false),manual=ref(false)
+const size=ref(10),notice=ref(''),deleting=ref<House>(),saving=ref(false)
 const sort=ref('updatedAt'),asc=ref(false)
 const edit=ref<House>(),initial=ref(0)
-const preview=shallowRef<House>()
-function viewCover(h:House){
-  if(!h.photos.length)return open(h,1)
-  detail++
-  preview.value=h
-}
-function managePhotos(){
-  if(preview.value)void open(preview.value,1)
-  preview.value=undefined
-}
 const empty=()=>({district:'',rooms:'',price:'',minArea:'',maxArea:'',owner:0,photo:'',direction:'',decor:''})
 const f=ref(empty())
 const filters=computed(()=>Object.values(f.value).filter(Boolean).length)
@@ -79,11 +68,10 @@ async function loadOptions(revision:string){
     optionsRevision=revision
   }catch(e){if(id===optionsRequest&&!unmounted)alertText.value=explain(e)}
 }
-async function load(n:number,show=false){
+async function load(n:number){
   clearTimeout(debounce)
   const id=++request,query=params.value
   pending=true
-  manual.value=show
   wantedPage=n
   try{
     const data=await api<HousePage>('houses/page?'+query+'&page='+n)
@@ -94,11 +82,10 @@ async function load(n:number,show=false){
     wantedPage=data.page
     result.value=data
     void loadOptions(data.revision)
-    if(show)toast('已刷新')
   }catch(e){
     if(!unmounted&&id===request)failed.value=explain(e)
   }finally{
-    if(id===request){pending=false;manual.value=false}
+    if(id===request)pending=false
   }
 }
 watch(params,(value,old)=>{
@@ -181,7 +168,6 @@ onBeforeUnmount(()=>{
   <div class="page-title between">
     <div class="row"><button class="icon" v-if="trash" @click="recycle" aria-label="返回房源管理" title="返回房源管理"><ChevronLeft/></button><h1>{{trash?'房源回收站':'房源管理'}}</h1></div>
     <div class="row">
-      <button class="icon refresh" title="刷新" aria-label="刷新" @click="load(wantedPage,true)" :disabled="manual"><RefreshCw :class="{spin:manual}"/></button>
       <ExcelTools v-if="!trash&&session.user?.admin" :query="params" @changed="load(1)"/>
       <button class="primary" v-if="!trash" :disabled="!result" @click="open(blank())"><Plus/>新增房源</button>
     </div>
@@ -210,7 +196,7 @@ onBeforeUnmount(()=>{
       <select v-model="f.owner" aria-label="创建人"><option :value="0">全部创建人</option><option v-for="p in people" :value="p.id" :key="p.id">{{p.name}}</option></select>
     </div>
 
-    <p v-if="failed" class="error" role="alert">{{failed}}<span v-if="result"> 仍显示上次的查询结果。</span></p>
+    <p v-if="failed" class="error" role="alert">{{failed}}<span v-if="result"> 仍显示上次的查询结果。</span> <button class="link" @click="load(wantedPage)">重试</button></p>
     <div class="scroll" ref="list">
       <table class="houses"><thead><tr>
         <th class="sequence">序号</th><th>房源信息</th><th>状态</th>
@@ -221,16 +207,10 @@ onBeforeUnmount(()=>{
       </tr></thead>
       <tbody><tr v-for="(h,index) in rows" :key="h.id" :data-code="h.code" @click="!trash&&open(h)" :class="{clickable:!trash}">
         <td class="sequence">{{(page-1)*Number(size)+index+1}}</td>
-        <td><div class="listing">
-          <button v-if="!trash" class="thumb" @click.stop="viewCover(h)" :aria-label="'查看照片 '+h.code" :title="h.photos.length?'预览照片':'添加图片'">
-            <img v-if="cover(h)" :src="photoUrl(cover(h),true)" alt="" loading="lazy" draggable="false"><ImageOff v-else/>
-            <span v-if="h.photos.length"><Images :size="12"/>{{h.photos.length}}</span>
-          </button>
-          <div class="address">
-            <strong v-if="trash" :title="address(h)">{{address(h)}}</strong>
-            <button v-else class="link house-title" :title="'编辑房源 · '+address(h)" aria-label="编辑" @click.stop="open(h)"><strong>{{address(h)}}</strong></button>
-            <small>{{h.district}}</small>
-          </div>
+        <td><div class="address">
+          <strong v-if="trash" :title="address(h)">{{address(h)}}</strong>
+          <button v-else class="link house-title" :title="'编辑房源 · '+address(h)" aria-label="编辑" @click.stop="open(h)"><strong>{{address(h)}}</strong></button>
+          <small>{{h.district}}</small>
         </div></td>
         <td><span :class="['badge',badge(h.status)]">{{h.status}}</span></td>
         <td><div>{{h.bedrooms}}室{{h.living}}厅{{h.bathrooms}}卫 · {{h.area}}㎡</div><small>{{[h.floor?h.floor+(h.totalFloors?'/'+h.totalFloors:'')+'层':'',h.orientation,h.decoration].filter(Boolean).join(' · ')||'—'}}</small></td>
@@ -260,8 +240,6 @@ onBeforeUnmount(()=>{
       </div>
     </footer>
   </section>
-  <PhotoViewer v-if="preview" :photos="preview.photos" :name="address(preview)" manage
-    :start="Math.max(0,preview.photos.findIndex(p=>p.cover))" @close="preview=undefined" @manage="managePhotos"/>
   <Details v-if="edit&&directory" :house="edit" :initial="initial" @close="edit=undefined" :directory="directory" :next-code="result?.nextCode" @changed="load(edit?.id?page:1)"/>
   <Modal v-if="deleting" title="删除房源" @close="deleting=undefined">
     <div class="dialog-title"><Trash2/><h2>移入回收站</h2><button class="icon" @click="deleting=undefined"><X/></button></div>

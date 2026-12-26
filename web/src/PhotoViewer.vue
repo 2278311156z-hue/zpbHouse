@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {computed,nextTick,ref} from 'vue'
-import {ChevronLeft,ChevronRight,Images,ImageOff,X,ZoomIn,ZoomOut} from '@lucide/vue'
+import {ChevronLeft,ChevronRight,ImageOff,X,ZoomIn,ZoomOut} from '@lucide/vue'
 import {photoUrl,type Photo} from './api'
 import Modal from './Modal.vue'
 
-const props=defineProps<{photos:Photo[];start:number;name:string;manage?:boolean}>()
-const emit=defineEmits<{close:[];manage:[]}>()
+const props=defineProps<{photos:Photo[];start:number;name:string}>()
+const emit=defineEmits<{close:[]}>()
 const index=ref(props.start)
 const photo=computed(()=>props.photos[index.value])
 const stage=ref<HTMLDivElement>(),image=ref<HTMLImageElement>()
@@ -38,7 +38,6 @@ async function toggleZoom(event?:MouseEvent){
       <header class="between">
         <strong :title="name">{{name}}</strong>
         <div class="row">
-          <button v-if="manage" class="manage" @click="emit('manage')"><Images/>管理照片</button>
           <button class="icon" :disabled="!loaded" :aria-label="zoom?'适应窗口':'放大图片'" :title="zoom?'适应窗口':'放大图片'" @click="toggleZoom()">
             <ZoomOut v-if="zoom"/><ZoomIn v-else/>
           </button>
@@ -48,7 +47,7 @@ async function toggleZoom(event?:MouseEvent){
       <div class="lightbox">
         <button v-if="photos.length>1" class="icon" aria-label="上一张" title="上一张 (←)" @click="slide(-1)"><ChevronLeft/></button>
         <div class="stage" ref="stage" :class="{zoomed:zoom}">
-          <div v-if="failed" role="alert"><ImageOff/>照片无法加载，请刷新房源后重试。</div>
+          <div v-if="failed" role="alert"><ImageOff/>照片无法加载，请重新打开房源后重试。</div>
           <button v-else class="picture" :aria-label="zoom?'缩小预览':'放大预览'" :style="zoom" @click="toggleZoom($event)">
             <img :key="photo.id" ref="image" :src="photoUrl(photo)" :alt="photo.category+' '+(index+1)" draggable="false"
               @load="loaded=true" @error="failed=true">
@@ -69,7 +68,6 @@ async function toggleZoom(event?:MouseEvent){
 .viewer strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;font-weight:500;font-size:15px}
 .viewer button{color:#fff;border:0;background:transparent}
 .viewer button:not(.picture):hover{background:#ffffff20;color:#fff}
-.viewer .manage{border:1px solid #ffffff3d;height:32px;font-size:13px;padding:0 10px}
 .lightbox{display:flex;gap:12px;align-items:center;flex:1;min-height:0}
 .lightbox .icon{width:36px;height:36px;background:#ffffff10;border-radius:50%}
 .lightbox .icon svg{width:22px;height:22px}

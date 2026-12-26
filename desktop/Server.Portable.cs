@@ -21,7 +21,9 @@ namespace Qiju
 
         partial void PrepareFolder(string path) { Directory.CreateDirectory(path); }
 
-        void ConfigureStartup()
+        const int StartupRowHeight = 34;
+
+        partial void ConfigureStartup()
         {
             Shortcut.Ensure();
             var auto = Ui.At(this, new CheckBox {

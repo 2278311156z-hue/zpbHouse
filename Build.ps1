@@ -5,7 +5,7 @@ param(
     [switch]$SkipInstall,
     [switch]$Offline,
     [switch]$WithInstaller,
-    [string]$InstallerVersion = '1.1.1',
+    [string]$InstallerVersion = '1.1.2',
     [switch]$PreviewOnly,
     [switch]$ReleaseOnly
 )

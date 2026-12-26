@@ -4,12 +4,14 @@ import {ChevronDown} from '@lucide/vue'
 import {keyOf,matchesName} from './addresses'
 
 defineOptions({inheritAttrs:false})
-const props=defineProps<{items:string[];placeholder:string;max:number}>()
-const model=defineModel<string>({required:true})
+type Option={id:number;name:string;district?:string}
+const props=defineProps<{modelValue:string;items:Option[];placeholder:string;max:number}>()
+const emit=defineEmits<{'update:modelValue':[name:string,district?:string]}>()
+const model=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
 const id=useId()
 const opened=ref(false),query=ref(''),active=ref(-1),limit=ref(50)
 const matches=computed(()=>query.value
-  ?props.items.filter(v=>matchesName(v,query.value))
+  ?props.items.filter(v=>matchesName(v.name,query.value))
   :props.items)
 const list=ref<HTMLElement>()
 function show(text=''){
@@ -20,11 +22,11 @@ function show(text=''){
   if(list.value)list.value.scrollTop=0
 }
 function close(){
-  model.value=model.value.trim()
+  if(model.value!==model.value.trim())model.value=model.value.trim()
   opened.value=false
 }
-function choose(item:string){
-  model.value=item
+function choose(item:Option){
+  emit('update:modelValue',item.name,item.district)
   opened.value=false
 }
 async function move(dir:number){
@@ -50,13 +52,15 @@ function more(){
     <input v-bind="$attrs" v-model="model" required :placeholder="placeholder" :maxlength="max" autocomplete="off"
       role="combobox" aria-autocomplete="list" :aria-controls="id" :aria-expanded="opened&&!!matches.length"
       :aria-activedescendant="opened&&active>=0?id+'-'+active:undefined"
-      @click="show()" @focus="!$attrs['aria-invalid']&&show()" @blur="close" @input="show(($event.target as HTMLInputElement).value)"
+      @click="!opened&&show()" @focus="!$attrs['aria-invalid']&&show()" @blur="close" @input="show(($event.target as HTMLInputElement).value)"
       @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter="enter"
       @keydown.esc="if(opened&&matches.length){$event.preventDefault();close()}">
     <ChevronDown v-if="items.length" :size="14"/>
     <span v-if="opened&&matches.length" ref="list" role="listbox" :id="id" @scroll="more">
-      <span v-for="(v,i) in matches.slice(0,limit)" :key="v" role="option" :id="id+'-'+i"
-        :aria-selected="i===active" @mousedown.prevent @click.prevent="choose(v)">{{v}}</span>
+      <span v-for="(v,i) in matches.slice(0,limit)" :key="v.id" role="option" :id="id+'-'+i"
+        :aria-selected="i===active" @mousedown.prevent @click.prevent="choose(v)">
+        <span>{{v.name}}</span><small v-if="v.district">{{v.district}}</small>
+      </span>
     </span>
   </span>
 </template>
@@ -66,6 +70,7 @@ function more(){
 input{width:100%;padding-right:28px}
 svg{position:absolute;right:10px;top:11px;pointer-events:none;color:#727f96}
 [role=listbox]{position:absolute;z-index:3;top:calc(100% + 3px);left:0;width:100%;overflow:auto;max-height:198px;padding:4px;background:white;border:1px solid var(--edge);border-radius:7px;box-shadow:0 5px 18px #19355820;overscroll-behavior:contain}
-[role=option]{display:block;overflow-wrap:anywhere;cursor:pointer;padding:6px 9px;border-radius:4px;font-size:14px}
+[role=option]{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere;cursor:pointer;padding:6px 9px;border-radius:4px;font-size:14px}
+[role=option] small{flex:none;max-width:44%}
 [role=option]:hover,[aria-selected=true]{background:var(--light);color:var(--blue)}
 </style>

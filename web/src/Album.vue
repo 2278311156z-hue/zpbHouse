@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref} from 'vue'
-import {ImagePlus,Upload,Star,Trash2,ArrowLeft,ArrowRight,ZoomIn} from '@lucide/vue'
+import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
+import {ImagePlus,Star,Trash2,ArrowLeft,ArrowRight,ZoomIn} from '@lucide/vue'
 import {address,api,cover,session,type House,type Photo,photoUrl,explain} from './api'
 import Modal from './Modal.vue'
 import PhotoViewer from './PhotoViewer.vue'
@@ -33,7 +33,20 @@ function dragLeave(event:DragEvent){
   if(event.currentTarget instanceof Element&&event.relatedTarget instanceof Node&&event.currentTarget.contains(event.relatedTarget))return
   clearDrag()
 }
-onBeforeUnmount(clearDrag)
+// 切换到照片页后，焦点可能还在上方页签。只在相册可见且没有其他弹窗时接收粘贴。
+const album=ref<HTMLElement>()
+function paste(event:ClipboardEvent){
+  if(!album.value?.getClientRects().length||view.value>=0||remove.value||busy.value||full.value)return
+  const files=event.clipboardData?.files
+  if(!files?.length||!Array.from(files).every(file=>file.type.startsWith('image/')))return
+  event.preventDefault()
+  void upload(files)
+}
+onMounted(()=>album.value?.closest('dialog')?.addEventListener('paste',paste))
+onBeforeUnmount(()=>{
+  album.value?.closest('dialog')?.removeEventListener('paste',paste)
+  clearDrag()
+})
 function setBusy(v:boolean){busy.value=v;emit('busy',v)}
 async function upload(files:FileList|null){
   clearDrag()
@@ -75,17 +88,15 @@ async function perform(p:Photo,move:number|'cover'|'remove'){
 </script>
 
 <template>
-  <div class="album" @dragstart.prevent @dragover.prevent="dragOver" @dragleave="dragLeave" @dragend="clearDrag"
+  <div class="album" ref="album" @dragstart.prevent @dragover.prevent="dragOver" @dragleave="dragLeave" @dragend="clearDrag"
     @pointerdown="clearDrag" @drop.prevent="upload($event.dataTransfer?.files||null)">
     <div class="between">
       <div class="seg">
         <button type="button" v-for="s in categories" :key="s" :disabled="busy" :class="{chosen:category===s}"
           :aria-pressed="category===s" @click="category=s;notice=error=''">{{s}}<span>{{h.photos.filter(p=>p.category===s).length}}</span></button>
       </div>
-      <input hidden type="file" ref="picker" accept="image/jpeg,image/png,image/webp" multiple @change="upload(picker?.files||null)">
-      <div class="row"><small>已用 {{h.photos.length}} / 30</small>
-        <button class="primary" :disabled="busy||full" @click="picker?.click()"><Upload/>添加图片</button>
-      </div>
+      <input hidden type="file" ref="picker" accept=".jpg,.jpeg,.png,.webp" multiple @change="upload(picker?.files||null)">
+      <small>已用 {{h.photos.length}} / 30</small>
     </div>
     <p class="album-hint" role="status" :class="{success:notice}">{{notice||(full?'已达 30 张上限，移除部分照片后可继续添加。':'点击照片查看大图 · 支持 JPG、PNG、WebP，单张不超过 15 MB')}}</p>
     <div v-if="error" class="error" role="alert">{{error}}</div>
@@ -106,10 +117,11 @@ async function perform(p:Photo,move:number|'cover'|'remove'){
           </div>
         </div>
       </div>
-      <button v-if="!full" class="add-photo" :class="{dragging}" :disabled="busy" @click="picker?.click()">
-        <ImagePlus :size="28"/>{{dragging?'松开上传到':'添加'}}{{category}}
-        <small>或将图片拖入相册</small>
-      </button>
+      <div v-if="!full" class="add-photo" :class="{dragging}">
+        <ImagePlus :size="28"/>{{dragging?'松开上传到':'拖入'}}{{category}}
+        <small>也可按 Ctrl + V 粘贴图片</small>
+        <button type="button" :disabled="busy" @click="picker?.click()">从电脑选择</button>
+      </div>
     </div>
     <PhotoViewer v-if="items[view]" :photos="items" :start="view" :name="address(h)" @close="view=-1"/>
     <Modal v-if="remove" title="移除图片" @close="remove=undefined">

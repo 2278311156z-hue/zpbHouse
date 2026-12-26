@@ -3,7 +3,7 @@ import {ref,computed,watch,nextTick} from 'vue'
 import {X,House,Plus,ArrowRight,Save,MessageSquareText} from '@lucide/vue'
 import {api,type House as Property,newOwner,toast,explain,dateText,address,statuses} from './api'
 import Modal from './Modal.vue'
-import {keyOf,type Directory} from './addresses'
+import {communityOptions,keyOf,type Directory} from './addresses'
 import Suggestions from './Suggestions.vue'
 import Album from './Album.vue'
 import History from './History.vue'
@@ -15,18 +15,26 @@ const floor=computed<number|string>({
   get:()=>h.value.floor||'',
   set:value=>{h.value.floor=Number(value)}
 })
-const districts=computed(()=>props.directory.districts.map(d=>d.name))
-const district=computed(()=>props.directory.districts.find(d=>keyOf(d.name)===keyOf(h.value.district)))
-const namesOrder=new Intl.Collator('zh-CN',{numeric:true})
-const communities=computed(()=>{
-  const id=district.value?.id
-  return id?props.directory.communities.filter(c=>c.districtId===id)
-    .sort((a,b)=>b.count-a.count||namesOrder.compare(a.name,b.name)).map(c=>c.name):[]
-})
+const communities=computed(()=>communityOptions(props.directory))
+const exact=computed(()=>communities.value.byName.get(keyOf(h.value.community))??[])
 const newCommunity=computed(()=>keyOf(h.value.district)&&keyOf(h.value.community)&&
-  !communities.value.some(n=>keyOf(n)===keyOf(h.value.community)))
+  !exact.value.some(c=>keyOf(c.district)===keyOf(h.value.district)))
+const defaultDistrict=h.value.community?'':h.value.district
+let manualDistrict:string|undefined
+function changeCommunity(name:string,selectedDistrict?:string){
+  const changed=keyOf(name)!==keyOf(h.value.community)
+  h.value.community=name
+  if(!changed&&!selectedDistrict)return
+  if(selectedDistrict||exact.value.length===1){
+    h.value.district=selectedDistrict??exact.value[0].district
+    manualDistrict=undefined
+  }else{
+    // 同名小区需要明确选择区县，不能沿用默认值或上一次匹配结果。
+    h.value.district=manualDistrict??(exact.value.length?'':defaultDistrict)
+  }
+}
 function changeDistrict(value:string){
-  if(keyOf(h.value.district)!==keyOf(value))h.value.community=''
+  manualDistrict=value
   h.value.district=value
 }
 const base=(v:Property)=>JSON.stringify({...v,photos:null,follows:null,updatedAt:null})
@@ -72,8 +80,8 @@ const issues=computed(()=>{
   function check(key:string,bad:boolean,message:string){
     if(bad&&(checkAll.value||touched.value.has(key)))errors.set(key,message)
   }
-  check('district',!v.district.trim(),'请填写区县')
   check('community',!v.community.trim(),'请填写小区名称')
+  check('district',!v.district.trim(),'请填写区县')
   check('building',!v.building.trim(),'请填写楼栋')
   check('unit',!v.unit.trim(),'请填写单元，无单元的房源可填“无单元”')
   check('room',!v.room.trim(),'请填写房号')
@@ -184,11 +192,14 @@ async function saveFollow(){
       <form ref="property" id="property" novalidate @focusout="markTouched" @submit.prevent="save">
         <div class="sect"><h3>房屋信息 <span class="code-label">房源编号 <b>{{h.code||previewCode}}</b>{{h.id?'':'（预计，保存时分配）'}}</span></h3><small>带 <em>*</em> 为必填项</small></div>
         <div class="form-grid">
-          <label class="s2"><span><em>*</em>区县</span><Suggestions :model-value="h.district" @update:model-value="changeDistrict" v-bind="field('district')" :items="districts" placeholder="所在区县" :max="100"/></label>
           <label class="s4">
-            <span class="between"><span><em>*</em>小区名称</span><small v-if="newCommunity" class="blue">保存时添加到地址管理</small></span>
-            <Suggestions v-model="h.community" v-bind="field('community')" :items="communities" :placeholder="keyOf(h.district)?'输入小区名称、拼音或首字母':'请先选择区县'" :max="160" :disabled="!keyOf(h.district)"/>
+            <span class="between"><span><em>*</em>小区名称</span>
+              <small v-if="exact.length>1&&!keyOf(h.district)" class="blue">同名小区，请选择区县</small>
+              <small v-else-if="newCommunity" class="blue">保存时添加到地址管理</small>
+            </span>
+            <Suggestions :model-value="h.community" @update:model-value="changeCommunity" v-bind="field('community')" :items="communities.items" placeholder="输入小区名称、拼音或首字母" :max="160"/>
           </label>
+          <label class="s2"><span><em>*</em>区县</span><Suggestions :model-value="h.district" @update:model-value="changeDistrict" v-bind="field('district')" :items="directory.districts" placeholder="所在区县" :max="100"/></label>
           <label class="s2"><span><em>*</em>楼栋</span><input v-model.trim="h.building" v-bind="field('building')" required placeholder="如 3" maxlength="60"></label>
           <label class="s2"><span><em>*</em>单元</span><input v-model.trim="h.unit" v-bind="field('unit')" required placeholder="如 1 或无单元" maxlength="60"></label>
           <label class="s2"><span><em>*</em>房号</span><input v-model.trim="h.room" v-bind="field('room')" placeholder="如 801" required maxlength="60"></label>

@@ -67,7 +67,7 @@ namespace Qiju
             view.SizeChanged += delegate { if (sampling) bounds++; };
             await view.ExecuteScriptAsync("document.querySelector('button.demo-entry').click()");
             await WaitFor(view, "!!document.querySelector('table.houses tbody tr') && " +
-                "[...document.querySelectorAll('.thumb img')].every(i=>i.complete||i.getBoundingClientRect().top>=innerHeight)");
+                "!document.querySelector('.houses img,.houses .thumb,.page-title .refresh')");
             await view.ExecuteScriptAsync("document.activeElement?.blur()");
             await Task.Delay(1800);
             string visible = await view.ExecuteScriptAsync("!document.hidden");

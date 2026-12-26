@@ -24,28 +24,23 @@ button.sort{font-size:inherit;color:inherit}.sort.blue,.sort.blue svg{color:var(
 .houses td{padding-top:13px;padding-bottom:13px}
 .houses .clickable{cursor:pointer}
 .houses .clickable:hover .address strong{color:var(--blue)}
-.houses th:nth-child(2){width:31%}
+.houses th:nth-child(2){width:24%}
 .houses .house-title{display:block;text-align:left}
 .houses .address{min-width:125px}
-.houses .address .house-title strong{max-width:clamp(178px,18vw,346px);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
+.houses .address .house-title strong{max-width:clamp(182px,21vw,380px);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
 .houses .address small{max-width:12em}
 .houses .ops .link{gap:4px}
 .houses :is(td,th):last-child{width:1%}
 .workspace>.pagination{border-top:1px solid var(--border)}
 .workspace>.scroll{overflow-anchor:none;scrollbar-width:thin}
-@media(max-width:1150px){.houses .address .house-title strong{max-width:clamp(145px,16vw,182px)}}
 .houses .sequence{width:1%;min-width:49px;text-align:center;font-size:13px;padding-inline:10px;color:#5d708a;font-variant-numeric:tabular-nums}
 .selected-community span{max-width:19em;overflow:hidden;text-overflow:ellipsis}
 
 .code-label{font-size:13px;font-weight:400;color:var(--muted);margin-left:5px;letter-spacing:0}
 .code-label b{color:#295992;user-select:all;font-weight:600}
 .houses .payment{max-width:120px;overflow:hidden;text-overflow:ellipsis}
-.listing,.ops,.thumb span{display:flex;align-items:center}
-.listing{gap:14px}
-.thumb{padding:0;width:94px;height:65px;border:0;border-radius:9px;overflow:hidden;background:linear-gradient(130deg,#eef4fc,#e6edf7);color:#93a9c4;position:relative}
-.thumb img,.photo-view img{display:block;width:100%;height:100%;object-fit:cover;user-select:none;-webkit-user-drag:none}
-.thumb:has(img){cursor:zoom-in}
-.thumb span{position:absolute;bottom:4px;right:4px;gap:3px;background:#0d192b99;color:white;font-size:11px;line-height:17px;border-radius:4px;padding:0 5px}
+.ops{display:flex;align-items:center}
+.photo-view img{display:block;width:100%;height:100%;object-fit:cover;user-select:none;-webkit-user-drag:none}
 .address strong,.address small,.contact,.note,.sub-address{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .address strong{font-size:14.5px;max-width:clamp(155px,19vw,350px)}
 i{display:inline-block;background:#d8e0ec;width:1px;height:12px;vertical-align:-1px;margin:0 9px}
@@ -93,7 +88,8 @@ dialog.wide[open]{display:flex;flex-direction:column}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,222px),1fr));gap:16px;margin-top:16px}
 .add-photo,.photo{border-radius:10px;border:1px solid var(--border);overflow:hidden}
 .photo{background:white;box-shadow:0 2px 6px #1c47760a}
-.add-photo{height:auto;min-height:195px;display:flex;flex-direction:column;border:1px dashed #a9c2e9;color:var(--blue);background:#f8fbff;gap:5px}
+.add-photo{min-height:195px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px dashed #a9c2e9;color:var(--blue);background:#f8fbff;gap:5px}
+.add-photo button{color:var(--blue);margin-top:8px;height:32px;font-size:13px}
 .add-photo svg{margin-bottom:6px}
 .add-photo.dragging{border-color:var(--blue);background:#eaf3ff}
 .photo-view{display:block;position:relative;padding:0;width:100%;aspect-ratio:1.55;height:auto;border:none;border-radius:0;cursor:zoom-in;background:#f3f6fb}
@@ -107,15 +103,13 @@ dialog.wide[open]{display:flex;flex-direction:column}
 .photo .text-btn.current{color:var(--blue);opacity:1;cursor:default}.photo .current svg{fill:#d5e6ff}
 .mini{gap:0}.mini .icon{width:27px}
 .preview{height:160px;object-fit:contain}
-@keyframes spin{to{transform:rotate(360deg)}}
-.spin{animation:spin 1.1s linear infinite}
-@media(max-width:1300px){.thumb{width:80px;height:57px}.listing{gap:10px}th,td{padding-left:10px;padding-right:10px}td:first-child,th:first-child{padding-left:16px}td:last-child,th:last-child{padding-right:12px}.contact{max-width:103px}.address strong{max-width:174px;font-size:14px}.note{max-width:148px}.houses{font-size:13.5px}}
-@media(max-width:1130px){.address strong{max-width:156px}.thumb{width:67px;height:52px}.note{max-width:122px}.tabs{gap:21px}.tabrow{padding:0 16px}.toolbar{padding-left:16px;padding-right:16px}.form-grid{gap:12px}}
+@media(max-width:1300px){th,td{padding-left:10px;padding-right:10px}td:first-child,th:first-child{padding-left:16px}td:last-child,th:last-child{padding-right:12px}.contact{max-width:120px}.address strong{max-width:174px;font-size:14px}.note{max-width:148px}.houses{font-size:13.5px}}
+@media(max-width:1130px){.address strong{max-width:156px}.note{max-width:122px}.tabs{gap:21px}.tabrow{padding:0 16px}.toolbar{padding-left:16px;padding-right:16px}.form-grid{gap:12px}}
 @media(max-width:920px){.form-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.s5{grid-column:1/-1}.form-grid>.s4{grid-column:span 4}.tabrow{justify-content:flex-start}.editor-body{padding:16px 18px}.tabs{gap:16px}.page-title .row{gap:6px}}
 @media(max-width:600px){.tabs{gap:14px}.tabs button{height:46px}.tabrow{gap:4px 12px;padding:0 12px}.tabrow>.text-btn,.tabrow>label{margin-bottom:8px}.editor-tabs{padding:0 13px}.editor-body{padding:14px}.dialog-actions{padding:12px;flex-wrap:wrap;gap:6px}.dialog-title{padding:14px}.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.form-grid>*{grid-column:span 1}.form-grid>.s4,.form-grid>.s5,.form-grid>.s6{grid-column:span 2}.album>.between{flex-wrap:wrap}.album .seg button{padding:0 8px}.follow-form{padding:12px}.sub-address{display:none}.foot-info{font-size:12px}.pagination{padding:12px}.roomfields label{padding-right:4px}.field{padding:0 6px}.toolbar .search{padding:0 10px}}
 @media(max-width:1400px){.houses :is(td,th):not(:last-child){padding-right:8px}.houses :is(td,th):not(:first-child){padding-left:8px}}
 @media(max-width:1180px){.houses :is(td,th):not(:last-child){padding-right:6px}.houses :is(td,th):not(:first-child){padding-left:6px}.ops .icon{margin-left:2px}.houses :is(td,th):last-child{position:sticky;right:0;box-shadow:-1px 0 #eff2f7}.houses td:last-child{background:white}.houses tr:hover td:last-child{background:#f8fbff}}
 @media(max-width:600px){.code-label{font-size:12px;margin:0}.sect h3{flex-wrap:wrap}.sect small{flex:none}}
 @media(max-width:1230px){.houses .note{max-width:126px}.houses .sequence{min-width:43px;padding-inline:6px}}
-@media(max-width:1160px){.houses .note{max-width:109px}.houses .thumb{width:64px;height:48px}.houses .address strong{max-width:145px}.houses .listing{gap:8px}}
+@media(max-width:1160px){.houses .note{max-width:109px}.houses .address strong{max-width:145px}}
 @media(max-width:1100px){.houses .sequence{min-width:39px}.houses .ops .icon{width:22px}.houses .address strong{max-width:139px}.houses .note{max-width:102px}}

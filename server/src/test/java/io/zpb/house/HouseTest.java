@@ -512,6 +512,34 @@ final class HouseTest {
         }
     }
 
+    @Test void startupAddsMissingWeiyangCommunitiesAndKeepsManualEntries() throws Exception {
+        var api = new AddressApi(store);
+        var original = api.directory();
+        long district = original.districts().stream().filter(d -> d.name().equals("未央区"))
+                .findFirst().orElseThrow().id();
+        // 在临时库中重现旧版清单尚未收录这两个小区、用户已自行录入其中一个的情况。
+        store.tx(true, c -> {
+            HouseStore.update(c, """
+                    DELETE FROM address_community WHERE district_id=? AND name_key IN ('利君未来城','浩华北郡')
+                    """, district);
+            HouseStore.update(c, """
+                    DELETE FROM address_seed WHERE district_key='未央区' AND community_key IN ('利君未来城','浩华北郡')
+                    """);
+            HouseStore.update(c, "UPDATE address_source SET checksum=-1");
+            return null;
+        });
+        var manual = api.addCommunity(new AddressApi.Entry(district, "浩华 北郡", null));
+        var upgraded = new AddressApi(new HouseStore(db)).directory();
+        var rows = upgraded.communities().stream().filter(a -> a.districtId() == district).toList();
+        var added = rows.stream().filter(a -> a.name().equals("利君未来城")).toList();
+        assertEquals(1, added.size());
+        assertTrue(added.getFirst().builtin());
+        assertEquals(List.of(manual), rows.stream()
+                .filter(a -> HouseIndex.normalize(a.name()).equals("浩华北郡")).toList());
+        assertEquals(original.communities().size(), upgraded.communities().size());
+        assertEquals(upgraded, new AddressApi(new HouseStore(db)).directory());
+    }
+
     @Test void seedUpdatesOnlyNewNamesAndKeepsAdminChanges() throws Exception {
         as(1);
         var api = new AddressApi(store);

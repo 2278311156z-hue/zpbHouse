@@ -8,6 +8,12 @@
   <String Id="VerifyReadyDlgInstallTitle">{\WixUI_Font_Title}准备安装</String>
   <String Id="VerifyReadyDlgInstallText">将创建桌面和开始菜单快捷方式，并启动栖居后台服务。&#13;&#10;&#13;&#10;数据和备份保存在 [CommonAppDataFolder]QijuHouse。&#13;&#10;&#13;&#10;升级会短暂停服，请先通知员工保存工作并退出客户端。</String>
   <String Id="VerifyReadyDlgRemoveText">将停止服务并移除程序和快捷方式。房源、用户、照片、租约、软件授权和备份仍保留在本机。&#13;&#10;&#13;&#10;请先通知员工保存工作，并退出所有客户端。</String>
+  <String Id="ProgressDlgTextInstalling">安装完成后，栖居服务将自动启动。请稍候。</String>
+  <String Id="ProgressDlgTextRemoving">正在卸载程序，业务数据和备份将保留在本机。请稍候。</String>
+  <String Id="ProgressDlgStatusLabel">状态：</String>
+  <UI Dialog="ProgressDlg" Control="StatusLabel" Width="34" Height="18"/>
+  <UI Dialog="ProgressDlg" Control="ActionText" X="54" Width="296" Height="18"/>
+  <UI Dialog="ProgressDlg" Control="ProgressBar" Y="123"/>
   <String Id="ExitDialogTitle">{\WixUI_Font_Bigger}栖居管理系统</String>
   <String Id="ExitDialogDescription">操作已完成。点击“完成”退出向导。</String>
 </WixLocalization>

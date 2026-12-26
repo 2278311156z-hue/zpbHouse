@@ -2,7 +2,7 @@
 param(
     [string]$PublicKey = (Join-Path $HOME '.zpb\issuer\main.pub.pem'),
     [ValidatePattern('^\d{1,3}\.\d{1,3}\.\d{1,5}$')]
-    [string]$Version = '1.1.1',
+    [string]$Version = '1.1.2',
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'

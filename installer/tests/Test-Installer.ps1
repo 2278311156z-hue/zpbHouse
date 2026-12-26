@@ -50,6 +50,22 @@ try {
         if (!$controls.ContainsKey($key)) { throw "Missing wizard control: $key" }
     }
 
+    $messages = @{}
+    foreach ($row in Read-MsiTable ActionText) { $messages[$row.Action] = $row }
+    foreach ($action in 'StopServices','DeleteServices','InstallServices','StartServices') {
+        $message = $messages[$action]
+        if ($message.Description -notmatch '栖居服务' -or $message.Description -match '\[|服务.*服务' -or $message.Template) {
+            throw "Expected a single localized service progress message for $action."
+        }
+    }
+    $label = $controls['ProgressDlg/StatusLabel']
+    $text = $controls['ProgressDlg/ActionText']
+    $bar = $controls['ProgressDlg/ProgressBar']
+    if ($label.Height -lt 16 -or $text.Height -lt 16 -or $label.X + $label.Width -gt $text.X -or
+        $label.Y + $label.Height -ge $bar.Y -or $text.Y + $text.Height -ge $bar.Y) {
+        throw 'Progress text needs room for Chinese characters above the progress bar.'
+    }
+
     $service = @(Read-MsiTable ServiceInstall)
     $control = @(Read-MsiTable ServiceControl)
     if ($service.Count -ne 1 -or $service[0].Name -ne 'QijuHouseServer' -or

@@ -5,7 +5,6 @@ using System.IO;
 using System.ServiceProcess;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace Qiju
 {
@@ -13,9 +12,9 @@ namespace Qiju
     sealed partial class Server
     {
         const string ServiceName = "QijuHouseServer";
+        const int StartupRowHeight = 0; // The MSI configures automatic startup in Windows.
         readonly string data = Path.Combine(Environment.GetFolderPath(
             Environment.SpecialFolder.CommonApplicationData), "QijuHouse");
-        CheckBox startOnBoot;
         bool changing;
 
         void WireEvents(ContextMenuStrip menu, bool quiet)
@@ -23,18 +22,6 @@ namespace Qiju
             menu.Items.Add("退出控制台（服务继续运行）", null, delegate { Close(); });
             timer.Tick += ProbeService;
             Shown += delegate { timer.Start(); ProbeService(this, EventArgs.Empty); };
-        }
-
-        void ConfigureStartup()
-        {
-            startOnBoot = Ui.At(this, new CheckBox {
-                Text = "开机自动启动服务（无需登录 Windows）", Font = Ui.Face(13, false),
-                Enabled = false, AutoCheck = false
-            }, 31, 352, 475, 33);
-            startOnBoot.Click += delegate {
-                ChangeService(startOnBoot.Checked ? "config " + ServiceName + " start= demand"
-                    : "config " + ServiceName + " start= auto");
-            };
         }
 
         void Toggle(object sender, EventArgs args)
@@ -48,7 +35,7 @@ namespace Qiju
         {
             if (changing) return;
             changing = true;
-            startOnBoot.Enabled = toggle.Enabled = false;
+            toggle.Enabled = false;
             try
             {
                 using (var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), command) {
@@ -84,9 +71,6 @@ namespace Qiju
             {
                 ServiceControllerStatus state;
                 using (var service = new ServiceController(ServiceName)) state = service.Status;
-                var mode = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\" + ServiceName, "Start", null);
-                startOnBoot.Checked = Object.Equals(mode, 2);
-                startOnBoot.Enabled = mode != null;
                 bool stopped = state == ServiceControllerStatus.Stopped;
                 bool running = state == ServiceControllerStatus.Running;
                 toggle.Text = stopped ? "启动服务" : "停止服务";
@@ -124,7 +108,7 @@ namespace Qiju
             {
                 if (IsDisposed) return;
                 timer.Interval = 4000;
-                startOnBoot.Enabled = toggle.Enabled = false;
+                toggle.Enabled = false;
                 Unavailable("无法读取服务", "请检查 Windows 服务“栖居管理服务端”，或重新运行安装程序进行修复。", true);
             }
             finally { probing = false; }

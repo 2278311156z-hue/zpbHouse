@@ -43,7 +43,9 @@ namespace Qiju
 
         internal Server(bool quiet)
         {
-            Ui.Window(this, "栖居管理服务端", 584, 492);
+            const int footerTop = 352 + StartupRowHeight;
+            const int buttonTop = footerTop + 40;
+            Ui.Window(this, "栖居管理服务端", 584, buttonTop + 66);
             DoubleBuffered = true;
             Ui.Brand(this, "栖居管理服务端", "统一管理局域网内的房源、图片与账号");
             status = Ui.Text(this, "正在启动", 27, 118, 270, 30, 18, true, Ui.Blue);
@@ -74,10 +76,10 @@ namespace Qiju
             });
             Separator(342);
             ConfigureStartup();
-            Ui.Text(this, "关闭此窗口后服务继续运行。HTTP 仅限可信局域网使用。", 27, 386, 529, 28, 13, false, Ui.Muted);
-            toggle = Ui.Action(this, "停止服务", 28, 426, 141, 42, false, Toggle);
-            Ui.Action(this, "收起到托盘", 264, 426, 127, 42, false, delegate { ToTray(false); });
-            enter = Ui.Action(this, "打开客户端", 401, 426, 154, 42, true, OpenClient);
+            Ui.Text(this, "关闭此窗口后服务继续运行。HTTP 仅限可信局域网使用。", 27, footerTop, 529, 28, 13, false, Ui.Muted);
+            toggle = Ui.Action(this, "停止服务", 28, buttonTop, 141, 42, false, Toggle);
+            Ui.Action(this, "收起到托盘", 264, buttonTop, 127, 42, false, delegate { ToTray(false); });
+            enter = Ui.Action(this, "打开客户端", 401, buttonTop, 154, 42, true, OpenClient);
             manageClients.Enabled = copyClient.Enabled = copy.Enabled = enter.Enabled = false;
 
             var menu = new ContextMenuStrip();
@@ -108,6 +110,7 @@ namespace Qiju
             Activate();
         }
 
+        partial void ConfigureStartup();
         partial void PrepareFolder(string path);
 
         void OpenFolder(string path)
