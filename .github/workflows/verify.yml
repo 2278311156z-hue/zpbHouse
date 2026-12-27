@@ -1,0 +1,127 @@
+name: Verify house system
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  checks:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      sdk: ${{ steps.access.outputs.sdk }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22.21.1'
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check Java formatting without resolving the private SDK
+        run: mvn.cmd -B -ntp -f server/pom.xml spotless:check
+      - name: Install locked dependencies
+        run: npm.cmd ci --prefix web --no-audit --no-fund
+      - name: Lint and check formatting
+        run: npm.cmd --prefix web run lint
+      - name: Run web unit tests when present
+        run: npm.cmd --prefix web run test --if-present
+      - name: Type-check and build
+        run: npm.cmd --prefix web run build
+      - name: Verify desktop and installer formatting
+        run: .\scripts\Format-CSharp.ps1
+      # 跨仓库凭据不提供给 PR、非主分支或任何本仓库脚本。此处只检查是否已配置。
+      - name: Check SDK availability on trusted main
+        id: access
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CONFIGURED: ${{ secrets.ZPB_LICENSE_READ_TOKEN != '' }}
+        run: |
+          "sdk=$env:CONFIGURED" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          if ($env:CONFIGURED -ne 'true') {
+            Write-Output '::warning::Backend NOT verified. Set ZPB_LICENSE_READ_TOKEN or follow .github/CI.md to verify locally.'
+            '### Backend NOT verified. The private SDK read token is not configured.' |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+
+  backend:
+    needs: checks
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.checks.outputs.sdk == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          path: zpbHouse
+      - name: Fetch the pinned SDK and test manifests
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: 2278311156z-hue/zpbLicense
+          ref: e1e56225876c5ec5fdd17e68458fefd95e44e480
+          path: zpbLicense
+          token: ${{ secrets.ZPB_LICENSE_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /.mvn/
+            /mvnw.cmd
+            /pom.xml
+            /config/checkstyle.xml
+            /license-client-java/
+            /issuer-server/pom.xml
+            /demo-host/pom.xml
+            /e2e/package.json
+            /e2e/package-lock.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22.21.1'
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify and install the local SDK
+        working-directory: zpbLicense
+        run: .\mvnw.cmd -B -ntp -pl license-client-java -am install
+      - name: Install browser test dependencies
+        run: npm.cmd ci --prefix zpbLicense/e2e --ignore-scripts --no-audit --no-fund
+      - name: Install web dependencies
+        run: npm.cmd ci --prefix zpbHouse/web --no-audit --no-fund
+      - name: Build demo assets
+        run: npm.cmd --prefix zpbHouse/web run build -- --mode demo
+      - name: Generate isolated demo keys
+        run: node zpbHouse/demo/prepare.mjs
+      - name: Verify server, formatting and architecture
+        working-directory: zpbHouse
+        run: ..\zpbLicense\mvnw.cmd -B -ntp -f server/pom.xml clean verify '-Dhouse.mode=demo' "-Dhouse.keys=$PWD\.demo\keys"
+      - name: Prepare disposable browser environment
+        working-directory: zpbHouse
+        run: |
+          New-Item -ItemType Directory -Force -Path .tools | Out-Null
+          New-Item -ItemType Junction -Path .tools/runtime -Target $env:JAVA_HOME | Out-Null
+          Copy-Item -LiteralPath server/target/server.jar -Destination .demo/demo.jar
+      - name: Property and account workflow
+        run: node zpbHouse/tests/workflow.mjs
+      - name: Lease and rent workflow
+        run: node zpbHouse/tests/leasing.mjs
+      - name: Restore workflow
+        run: node zpbHouse/tests/recovery.mjs
