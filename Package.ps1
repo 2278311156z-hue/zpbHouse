@@ -34,6 +34,10 @@ function Assert-HouseProductionJar([string]$Path) {
         if ($tsv -cne (Get-Content -LiteralPath $Seed -Raw -Encoding UTF8).Trim()) {
             throw 'Rebuild with the current Xian directory before publishing.'
         }
+        $probe = Join-Path $PSScriptRoot 'server\src\main\resources\windows\BackupDiskProbe.cs'
+        if ((Read-JarText $archive 'windows/BackupDiskProbe.cs') -cne (Get-Content -LiteralPath $probe -Raw -Encoding UTF8).Trim()) {
+            throw 'Rebuild with the current physical disk probe before publishing.'
+        }
         $actual = Read-JarText $archive 'license-keys/main.pub.pem'
         $expected = Get-Content -LiteralPath $PublicKey -Raw -Encoding UTF8
         if ($actual -notmatch 'BEGIN PUBLIC KEY' -or ($actual -replace '\s','') -cne ($expected -replace '\s','')) {

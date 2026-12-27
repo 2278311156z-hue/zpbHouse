@@ -58,6 +58,9 @@ Write-Output "Building MSI ProductVersion $Version"
 
 # Consume the production allowlist, never a live installation or an entire release folder.
 $inventory = & "$root\Package.ps1" -PublicKey $PublicKey -GetInventory
+# Check compatibility with the Framework compiler used by Windows PowerShell without reading any drives.
+& $compiler /nologo /target:library /warnaserror+ /codepage:65001 "/out:$work\BackupDiskProbe.check.dll" "$root\server\src\main\resources\windows\BackupDiskProbe.cs"
+if ($LASTEXITCODE) { throw 'Physical disk probe compilation failed.' }
 & "$PSScriptRoot\Artwork.ps1" -OutputDirectory $work
 $options = @('/nologo','/target:winexe','/optimize+','/warnaserror+','/platform:x64','/codepage:65001',
     '/reference:System.ServiceProcess.dll','/reference:System.Web.Extensions.dll',"/win32icon:$icons\QijuServer.ico")
