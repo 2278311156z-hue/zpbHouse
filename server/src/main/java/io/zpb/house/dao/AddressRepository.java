@@ -3,13 +3,13 @@ package io.zpb.house.dao;
 import static io.zpb.house.dao.Mappers.call;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import io.zpb.house.dao.entity.AddressPair;
 import io.zpb.house.dao.entity.CommunityEntity;
+import io.zpb.house.dao.entity.CommunitySeed;
 import io.zpb.house.dao.entity.DistrictEntity;
+import io.zpb.house.dao.entity.LocationRow;
 import io.zpb.house.dao.mapper.AddressMapper;
-import io.zpb.house.dao.mapper.AddressMapper.AddressPair;
 import io.zpb.house.dao.mapper.AddressMapper.CommunityRow;
-import io.zpb.house.dao.mapper.AddressMapper.LocationRow;
-import io.zpb.house.dao.mapper.AddressMapper.Seed;
 import io.zpb.house.dao.mapper.DistrictMapper;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -39,7 +39,8 @@ public final class AddressRepository {
         return call(connection, AddressMapper.class, AddressMapper::importedAddresses);
     }
 
-    public static void importSeed(Connection connection, Map<String, String> districts, List<Seed> items, long checksum)
+    public static void importSeed(
+            Connection connection, Map<String, String> districts, List<CommunitySeed> items, long checksum)
             throws SQLException {
         call(connection, DistrictMapper.class, mapper -> {
             districts.forEach((key, name) -> mapper.seedDistrict(name, key));

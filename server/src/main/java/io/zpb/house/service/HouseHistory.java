@@ -1,7 +1,6 @@
 package io.zpb.house.service;
 
-import io.zpb.house.dao.Mappers;
-import io.zpb.house.dao.mapper.HouseHistoryMapper;
+import io.zpb.house.dao.HouseQueryRepository;
 import io.zpb.house.model.Actor;
 import io.zpb.house.model.HouseForm;
 import java.math.BigDecimal;
@@ -15,7 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 在同一个读事务中还原每次保存的前后值。游标翻页不会因他人新增记录而重复。 */
 @Component
-public record HouseHistory(HouseService store) {
+public record HouseHistory(BusinessTransactions transactions) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final int LIMIT = 20;
 
@@ -27,11 +26,11 @@ public record HouseHistory(HouseService store) {
 
     public Page history(long id, long before) throws SQLException {
         Actor.current();
-        return store.tx(false, c -> {
-            HouseService.activeHouse(c, id);
+        return transactions.read(c -> {
+            HouseRecords.activeHouse(c, id);
             List<Entry> rows = new ArrayList<>();
             long cursor = before == 0 ? Long.MAX_VALUE : before;
-            var snapshots = Mappers.call(c, HouseHistoryMapper.class, mapper -> mapper.page(id, cursor, LIMIT + 1));
+            var snapshots = HouseQueryRepository.history(c, id, cursor, LIMIT + 1);
             for (var snapshot : snapshots) {
                 if (rows.size() == LIMIT) return new Page(rows, true);
                 String actor = "租约自动生效".equals(snapshot.event()) ? "系统" : snapshot.actor();

@@ -4,6 +4,7 @@ import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.AccountModels;
 import io.zpb.house.model.Actor;
 import io.zpb.house.network.Lan;
+import io.zpb.house.network.LanMonitor;
 import io.zpb.house.service.AccountService;
 import io.zpb.license.LicenseClient;
 import io.zpb.license.LicenseException;
@@ -41,13 +42,13 @@ public final class AccessGate extends OncePerRequestFilter {
     private static final SecureRandom RANDOM = new SecureRandom();
     private final AccountService accounts;
     private final LicenseClient licenses;
-    private final Lan lan;
+    private final LanMonitor network;
     private final JsonMapper json;
 
-    public AccessGate(AccountService accounts, LicenseClient licenses, Lan lan, JsonMapper json) {
+    public AccessGate(AccountService accounts, LicenseClient licenses, LanMonitor network, JsonMapper json) {
         this.accounts = accounts;
         this.licenses = licenses;
-        this.lan = lan;
+        this.network = network;
         this.json = json;
     }
 
@@ -76,6 +77,8 @@ public final class AccessGate extends OncePerRequestFilter {
     }
 
     private void verifyHost(HttpServletRequest req) {
+        // 单次请求只取一次快照，避免混用切换前后的地址和子网掩码。
+        Lan lan = network.current();
         boolean local = Lan.local(req.getRemoteAddr());
         boolean sameLan = lan.lanAvailable() && lan.allows(req.getRemoteAddr());
         String host = req.getServerName();

@@ -31,9 +31,10 @@ import org.slf4j.LoggerFactory;
 public final class BackupFiles {
     public record Item(String id, String kind, long createdAt, long size) {}
 
+    static final int AUTOMATIC_LIMIT = 7;
     private static final Pattern ID = Pattern.compile("([0-9]{13})-(auto|manual|safety)-[a-f0-9]{12}");
     private static final String FORMAT = Application.DEMO ? "qiju-demo-1" : "qiju-prod-1";
-    private static final String DB = "house.db", INDEX = "manifest.properties", SIZE = "summary.txt";
+    static final String DB = "house.db", INDEX = "manifest.properties", SIZE = "summary.txt";
     private final Db db;
     private final Path root;
     private final Path pending;
@@ -44,26 +45,30 @@ public final class BackupFiles {
         pending = root.resolve("pending.txt");
     }
 
-    private static void check(boolean ok) throws IOException {
+    static void check(boolean ok) throws IOException {
         if (!ok) throw new IOException("房管备份内容不完整或格式不符");
     }
 
-    private static boolean directory(Path dir) {
+    static boolean directory(Path dir) {
         return Files.isDirectory(dir, NOFOLLOW_LINKS);
     }
 
-    private static boolean file(Path path) {
+    static boolean validId(String id) {
+        return id != null && ID.matcher(id).matches();
+    }
+
+    static boolean file(Path path) {
         return Files.isRegularFile(path, NOFOLLOW_LINKS);
     }
 
-    private Path folder(String id) throws IOException {
+    Path folder(String id) throws IOException {
         check(directory(root) && ID.matcher(id).matches());
         Path dir = root.resolve(id);
         check(directory(dir) && directory(dir.resolve("photos")));
         return dir;
     }
 
-    private static Properties index(Path dir) throws IOException {
+    static Properties index(Path dir) throws IOException {
         var manifest = dir.resolve(INDEX);
         check(file(manifest));
         var properties = new Properties();
@@ -108,7 +113,7 @@ public final class BackupFiles {
         return hasPending() ? Files.readString(pending).trim() : "";
     }
 
-    private static String digest(Path path) throws IOException {
+    static String digest(Path path) throws IOException {
         check(file(path));
         try {
             var hash = MessageDigest.getInstance("SHA-256");
@@ -121,7 +126,7 @@ public final class BackupFiles {
         }
     }
 
-    private static List<String> validateDatabase(Path snapshot) throws SQLException, IOException {
+    static List<String> validateDatabase(Path snapshot) throws SQLException, IOException {
         check(file(snapshot));
         var photos = new ArrayList<String>();
         try (var c = DriverManager.getConnection("jdbc:sqlite:" + snapshot);
@@ -201,11 +206,11 @@ public final class BackupFiles {
             Files.move(temp, root.resolve(id), ATOMIC_MOVE);
             return new Item(id, kind, now, size);
         } finally {
-            if (directory(temp)) removeSnapshot(temp);
+            if (directory(temp)) removeSnapshot(root, temp);
         }
     }
 
-    private void removeSnapshot(Path dir) throws IOException {
+    static void removeSnapshot(Path root, Path dir) throws IOException {
         // 不跟随目录链接，且只清理由本程序创建的快照文件。
         check(root.equals(dir.getParent()) && directory(dir));
         var images = dir.resolve("photos");
@@ -239,7 +244,7 @@ public final class BackupFiles {
             create("auto", now, null);
             automatic = list().stream().filter(x -> x.kind().equals("auto")).toList();
         }
-        for (var old : automatic.stream().skip(7).toList()) removeSnapshot(folder(old.id()));
+        for (var old : automatic.stream().skip(AUTOMATIC_LIMIT).toList()) removeSnapshot(root, folder(old.id()));
     }
 
     private List<String> verify(Path dir) throws IOException, SQLException {

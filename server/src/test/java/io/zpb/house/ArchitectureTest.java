@@ -34,10 +34,18 @@ class ArchitectureTest {
                 String code = Files.readString(file);
                 if (relative.getNameCount() == 1) assertTrue(BOOTSTRAP.contains(layer), file.toString());
                 if (code.contains("@RestController")) assertTrue(layer.equals("controller"), file.toString());
+                if (layer.equals("model") && relative.getNameCount() > 2) {
+                    String kind = relative.getName(1).toString();
+                    if (kind.equals("dto")) assertFalse(code.contains("io.zpb.house.model.vo."), file.toString());
+                    if (kind.equals("vo")) assertFalse(code.contains("io.zpb.house.model.dto."), file.toString());
+                }
                 for (String forbidden : FORBIDDEN.getOrDefault(layer, Set.of())) {
                     assertFalse(code.contains("io.zpb.house." + forbidden + "."), file + " 不能依赖 " + forbidden);
                 }
                 if (!layer.equals("dao")) {
+                    assertFalse(
+                            code.contains("io.zpb.house.dao.Mappers") || code.contains("io.zpb.house.dao.mapper."),
+                            file + " 请通过仓储访问 Mapper");
                     assertFalse(
                             code.contains(".createStatement(") || code.contains(".prepareStatement("), file.toString());
                 }

@@ -15,8 +15,6 @@ public interface LeaseMapper extends BaseMapper<LeaseEntity> {
 
     List<LeaseRow> forHouse(@Param("houseId") long houseId);
 
-    List<LeaseRow> search(@Param("text") String text, @Param("qualified") boolean qualified);
-
     LeaseRow detail(@Param("id") long id);
 
     Period findOverlap(

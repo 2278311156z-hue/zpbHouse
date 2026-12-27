@@ -9,12 +9,10 @@ import io.zpb.house.controller.ApiErrors;
 import io.zpb.house.controller.ExcelController;
 import io.zpb.house.dao.Db;
 import io.zpb.house.exception.ApiError;
-import io.zpb.house.facade.AddressFacade;
 import io.zpb.house.facade.ExcelFacade;
 import io.zpb.house.model.Actor;
 import io.zpb.house.model.HouseForm;
 import io.zpb.house.model.Location;
-import io.zpb.house.service.HousePageService;
 import io.zpb.house.service.HouseService;
 import io.zpb.house.service.excel.ExcelImportService;
 import io.zpb.house.service.excel.ExcelReader;
@@ -70,8 +68,9 @@ class ExcelTest {
                     """);
         }
         as(true);
-        store = new HouseService(db);
-        api = new ExcelController(new ExcelFacade(new HousePageService(store), new ExcelImportService(store)));
+        store = TestServices.houses(db);
+        api = new ExcelController(new ExcelFacade(
+                TestServices.pages(store), new ExcelImportService(store.transactions(), store.records())));
     }
 
     @AfterEach
@@ -147,7 +146,7 @@ class ExcelTest {
         assertTrue(imported.sharedName());
         assertEquals("东金花园", imported.form().community());
         assertEquals("莲湖区", imported.form().district());
-        assertTrue(new AddressController(new AddressFacade(store))
+        assertTrue(new AddressController(TestServices.addresses(store))
                 .directory().districts().stream().noneMatch(d -> d.name().equals("测试区")));
     }
 

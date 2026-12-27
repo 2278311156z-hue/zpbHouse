@@ -9,13 +9,13 @@ import static io.zpb.house.service.LeaseService.today;
 import io.zpb.house.dao.LeaseRepository;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.Actor;
-import io.zpb.house.model.LeaseModels.Checkout;
-import io.zpb.house.model.LeaseModels.Detail;
 import io.zpb.house.model.LeaseModels.Lease;
-import io.zpb.house.model.LeaseModels.Receipt;
-import io.zpb.house.model.LeaseModels.Settlement;
-import io.zpb.house.model.LeaseModels.VoidInput;
 import io.zpb.house.model.LeaseTerms;
+import io.zpb.house.model.dto.LeaseRequests.Checkout;
+import io.zpb.house.model.dto.LeaseRequests.Receipt;
+import io.zpb.house.model.dto.LeaseRequests.VoidInput;
+import io.zpb.house.model.vo.LeaseViews.Detail;
+import io.zpb.house.model.vo.LeaseViews.Settlement;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -43,8 +43,14 @@ public final class LeaseCommandService {
         }
     }
 
+    /** 在修改事务内同步账务索引。索引失败时流水也随事务回滚。 */
+    public Detail indexBalance(Connection c, Detail detail) throws SQLException {
+        LeaseRepository.index(c, List.of(detail.lease()));
+        return detail;
+    }
+
     public long sign(Connection c, long houseId, long houseVersion, LeaseTerms terms) throws SQLException {
-        HouseService.activeHouse(c, houseId);
+        HouseRecords.activeHouse(c, houseId);
         checkDates(c, houseId, 0, terms);
         if (!LeaseRepository.matchesHouseVersion(c, houseId, houseVersion)) {
             throw new ApiError(409, "房源已修改，请重新选择");
@@ -60,14 +66,21 @@ public final class LeaseCommandService {
         checkDates(c, previous.houseId(), 0, terms);
         long next = LeaseRepository.insert(c, previous.houseId(), terms);
         LeaseRepository.addRenewal(c, id, next);
+        refreshPrevious(c, id);
         return new Renewal(previous.houseId(), next);
+    }
+
+    // 续租关系改变了原约版本。只读取计算余额所需的合计，不展开逐笔流水。
+    private static void refreshPrevious(Connection c, long id) throws SQLException {
+        var row = LeaseRepository.detail(c, id);
+        LeaseRepository.index(c, List.of(LeaseService.read(row, today(), null)));
     }
 
     // 只在 BEGIN IMMEDIATE 写事务内调用，直到提交前不会有其他写入。
     private static Detail current(Connection c, long id, long version) throws SQLException {
         Detail detail = load(c, id);
         if (detail.lease().version() != version) throw new ApiError(409, "租约或收款记录已更新，请关闭窗口后重新打开核对");
-        HouseService.activeHouse(c, detail.lease().houseId());
+        HouseRecords.activeHouse(c, detail.lease().houseId());
         return detail;
     }
 
@@ -213,6 +226,7 @@ public final class LeaseCommandService {
         if (cancelled && lease.previousId() != 0) {
             LeaseRepository.cancelRenewal(c, id, today());
             LeaseRepository.incrementVersion(c, lease.previousId());
+            refreshPrevious(c, lease.previousId());
         }
         return new ClosedLease(lease.houseId(), cancelled);
     }

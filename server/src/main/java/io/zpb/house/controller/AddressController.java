@@ -1,7 +1,9 @@
 package io.zpb.house.controller;
 
 import io.zpb.house.facade.AddressFacade;
-import io.zpb.house.service.AddressService;
+import io.zpb.house.model.dto.AddressInput;
+import io.zpb.house.model.vo.AddressViews;
+import io.zpb.house.model.vo.AddressViews.Preference;
 import java.sql.SQLException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,22 +24,18 @@ public final class AddressController {
         this.addresses = addresses;
     }
 
-    public record Entry(Long districtId, String name, Long version) {}
-
-    public record Preference(long defaultDistrictId) {}
-
     @GetMapping
-    public AddressService.Directory directory() throws SQLException {
+    public AddressViews.Directory directory() throws SQLException {
         return addresses.directory();
     }
 
     @PutMapping("/default")
-    public Preference choose(@RequestBody Entry input) throws SQLException {
+    public Preference choose(@RequestBody AddressInput input) throws SQLException {
         return new Preference(addresses.choose(input.districtId()));
     }
 
     @PostMapping("/districts")
-    public AddressService.District addDistrict(@RequestBody Entry input) throws SQLException {
+    public AddressViews.District addDistrict(@RequestBody AddressInput input) throws SQLException {
         return addresses.addDistrict(input.name());
     }
 
@@ -47,17 +45,18 @@ public final class AddressController {
     }
 
     @PostMapping("/communities")
-    public AddressService.Community addCommunity(@RequestBody Entry input) throws SQLException {
+    public AddressViews.Community addCommunity(@RequestBody AddressInput input) throws SQLException {
         return addresses.addCommunity(input.districtId(), input.name());
     }
 
     @PostMapping("/communities/{id}/namesake")
-    public AddressService.Community addNamesake(@PathVariable long id, @RequestBody Entry input) throws SQLException {
+    public AddressViews.Community addNamesake(@PathVariable long id, @RequestBody AddressInput input)
+            throws SQLException {
         return addresses.addNamesake(id, input.districtId(), input.name(), input.version());
     }
 
     @PutMapping("/communities/{id}")
-    public AddressService.Community change(@PathVariable long id, @RequestBody Entry input) throws SQLException {
+    public AddressViews.Community change(@PathVariable long id, @RequestBody AddressInput input) throws SQLException {
         return addresses.change(id, input.districtId(), input.name(), input.version());
     }
 

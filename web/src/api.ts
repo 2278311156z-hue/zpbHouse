@@ -32,6 +32,14 @@ export function toast(text: string) {
 export function explain(e: unknown) {
   return e instanceof Error ? e.message : '操作失败，请重试'
 }
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
 export async function api<T = void>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const csrf = session.csrf
   const headers: Record<string, string> = {}
@@ -64,7 +72,7 @@ export async function api<T = void>(path: string, method = 'GET', body?: unknown
       void loadSession().catch(() => {})
     }
     if (csrf === session.csrf && data?.code === 'LICENSE_REQUIRED') session.status = data.status || 'INVALID'
-    throw new Error(data?.message || '操作失败，请刷新后重试')
+    throw new ApiError(response.status, data?.message || '操作失败，请刷新后重试')
   }
   return data as T
 }

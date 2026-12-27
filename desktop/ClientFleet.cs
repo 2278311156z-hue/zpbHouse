@@ -93,6 +93,7 @@ namespace Qiju
             request.Timeout = request.ReadWriteTimeout = 3000;
             request.ContentType = "application/json";
             request.Headers["X-CSRF-TOKEN"] = csrf;
+            request.Headers["X-Qiju-Pilot"] = "1";
             request.ContentLength = data.Length;
             try
             {
@@ -119,6 +120,12 @@ namespace Qiju
                     ex.Response.Dispose();
                 throw;
             }
+        }
+
+        // 下载沿用独立心跳会话，未选中的设备和旧服务端仍返回全员包。
+        internal ClientUpdate Download()
+        {
+            return ClientUpdate.Download(origin, cookies);
         }
 
         internal async Task<ClientPolicy> Send(string state)
@@ -377,7 +384,7 @@ namespace Qiju
                     await Report("downloading");
                     if (Leaving || !Required)
                         return;
-                    prepared = await Task.Run(() => ClientUpdate.Download(origin));
+                    prepared = await Task.Run(() => heartbeat.Download());
                     if (Leaving)
                         return;
                     await Report("countdown");

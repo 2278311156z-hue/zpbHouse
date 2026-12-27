@@ -31,17 +31,17 @@ class HouseDiscoveryTest {
     @Test
     void idSurvivesRestartAndAddressChangeAndIsIndependentFromLicense(@TempDir Path dir) throws Exception {
         var db = new Db(dir.toString());
-        var first = new HouseDiscovery(db, Lan.loopback());
+        var first = new HouseDiscovery(db);
         assertFalse(first.listening());
         assertTrue(first.instanceId().matches("[a-f0-9]{32}"));
         assertEquals(first.instanceId(), Files.readString(dir.resolve("discovery.id")));
-        assertEquals(first.instanceId(), new HouseDiscovery(db, example()).instanceId());
+        assertEquals(first.instanceId(), new HouseDiscovery(db).instanceId());
         var otherDb = new Db(dir.resolve("other").toString());
-        assertNotEquals(first.instanceId(), new HouseDiscovery(otherDb, example()).instanceId());
+        assertNotEquals(first.instanceId(), new HouseDiscovery(otherDb).instanceId());
         assertFalse(Files.exists(dir.resolve("license")));
         Files.writeString(dir.resolve("discovery.id"), "damaged");
-        var invalid = new HouseDiscovery(db, Lan.loopback());
-        invalid.start(new InetSocketAddress("127.0.0.1", 0), 12345);
+        var invalid = new HouseDiscovery(db);
+        invalid.start(Lan.loopback(), new InetSocketAddress("127.0.0.1", 0), 12345);
         assertFalse(invalid.listening());
         assertNull(invalid.instanceId());
         assertEquals("damaged", Files.readString(dir.resolve("discovery.id")));
@@ -109,16 +109,16 @@ class HouseDiscoveryTest {
         // 只在回环随机端口收发，绝不向局域网发包或使用正式服务端口。
         var local = new InetSocketAddress("127.0.0.1", 0);
         var db = new Db(dir.toString());
-        try (var service = new HouseDiscovery(db, Lan.loopback());
+        try (var service = new HouseDiscovery(db);
                 var client = new DatagramSocket(local)) {
             InetSocketAddress target;
             try (var occupied = new DatagramSocket(local)) {
                 target = (InetSocketAddress) occupied.getLocalSocketAddress();
                 assertNotEquals(9281, target.getPort());
-                service.start(target, 12345);
+                service.start(Lan.loopback(), target, 12345);
                 assertFalse(service.listening());
             }
-            service.start(target, 12345);
+            service.start(Lan.loopback(), target, 12345);
             assertTrue(service.listening());
             client.setSoTimeout(250);
             client.send(packet("too short", target));
@@ -135,7 +135,7 @@ class HouseDiscoveryTest {
                     new String(buf, 0, received.getLength(), StandardCharsets.US_ASCII));
             service.close();
             assertFalse(service.listening());
-            service.start(target, 12345);
+            service.start(Lan.loopback(), target, 12345);
             assertTrue(service.listening());
         }
     }

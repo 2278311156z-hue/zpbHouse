@@ -3,9 +3,9 @@ package io.zpb.house.model;
 import static io.zpb.house.model.HouseForm.field;
 
 import io.zpb.house.exception.ApiError;
-import io.zpb.house.model.LeaseModels.Edit;
 import io.zpb.house.model.LeaseModels.Lease;
-import io.zpb.house.model.LeaseModels.Sign;
+import io.zpb.house.model.dto.LeaseRequests.Edit;
+import io.zpb.house.model.dto.LeaseRequests.Sign;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;

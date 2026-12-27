@@ -15,6 +15,8 @@
 ## 模块边界
 
 - Java 后端按层分包，根包只保留程序入口。`controller` 接收 HTTP 参数和组装响应，`facade` 编排跨服务用例，`service` 执行业务规则，`dao` 提供仓储、Mapper 和数据库基础设施，`model` 放跨层模型。简单操作可由控制器调用单个服务。控制器和门面不直接访问 DAO，底层不能反向引用上层。
+- 只有 DAO 能引用 Mapper 和调用 `Mappers.call`。仓储对外提供具名读写操作，查询投影和持久化实体放在 `dao.entity`，接口专用的输入放在 `model.dto`，输出放在 `model.vo`，共用的业务模型保留在 `model`。依赖通过构造器注入。多个业务服务共用 `BusinessTransactions`，同一操作内向仓储传入同一连接。
+- 租约的余额索引必须和收退、作废、变更、续租关系在同一事务更新。计费以 `LeaseService` 为准，列表只用索引做筛选、计数和分页。变更算法须考虑旧库重建，并验证列表和逐份账单一致。
 - 单表读写优先使用 MyBatis-Plus `BaseMapper` 和 `Wrappers.lambdaQuery`、`Wrappers.lambdaUpdate`，用实体方法引用指定字段。联表、聚合、批量和复杂条件放在 `src/main/resources/mapper/*Mapper.xml`。参数用 `#{...}` 绑定，动态排序等通过 `<choose>` 白名单处理。禁止在 Java 中拼写业务 SQL 或在 XML 中直接插值用户输入。
 - 建表、索引与升级脚本放在 `server/src/main/resources/schema/`。SQLite 连接设置、事务及备份控制限定在 DAO 基础设施中。Mapper 复用当前事务连接。改动查询或映射时补充覆盖排序、空值、回滚或旧库兼容性的测试。`ArchitectureTest` 在 Maven 测试阶段检查层间依赖及 SQL 位置。
 - 栖居后端位于 `server/src/main/java/io/zpb/house`。业务编排参考 `LeaseController → LeaseFacade → LeaseCommandService → LeaseRepository`。账号的单表查询参考 `AccountRepository`。新增 Mapper 在 `dao/Mappers` 注册。房源分页和 Excel 导出共用 `HousePageMapper.xml` 中的筛选和排序条件。

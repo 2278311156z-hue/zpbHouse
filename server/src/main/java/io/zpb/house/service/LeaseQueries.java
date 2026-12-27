@@ -3,16 +3,15 @@ package io.zpb.house.service;
 import static io.zpb.house.model.HouseForm.field;
 import static io.zpb.house.service.LeaseService.today;
 
-import io.zpb.house.dao.Mappers;
-import io.zpb.house.dao.mapper.LeaseMapper;
-import io.zpb.house.dao.mapper.LeasePaymentMapper;
+import io.zpb.house.dao.LeaseRepository;
+import io.zpb.house.dao.entity.LeasePageFilter;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.LeaseModels.Bill;
-import io.zpb.house.model.LeaseModels.Detail;
-import io.zpb.house.model.LeaseModels.Entry;
 import io.zpb.house.model.LeaseModels.Lease;
-import io.zpb.house.model.LeaseModels.Page;
 import io.zpb.house.model.SearchKey;
+import io.zpb.house.model.vo.LeaseViews.Detail;
+import io.zpb.house.model.vo.LeaseViews.Entry;
+import io.zpb.house.model.vo.LeaseViews.Page;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -24,10 +23,10 @@ import org.springframework.stereotype.Service;
 /** 列表的筛选计数和分页共用同一快照。写入后的详情在原事务中读取。 */
 @Service
 public final class LeaseQueries {
-    private final HouseService store;
+    private final BusinessTransactions transactions;
 
-    public LeaseQueries(HouseService store) {
-        this.store = store;
+    public LeaseQueries(BusinessTransactions transactions) {
+        this.transactions = transactions;
     }
 
     private static final List<String> TABS = List.of("全部租约", "待收款", "已欠租", "即将到期", "待退租", "待结算", "已结束");
@@ -35,51 +34,41 @@ public final class LeaseQueries {
     public Page page(String q, String tab, int page, int size) throws SQLException {
         if (!TABS.contains(tab) || size < 1 || size > 50) throw new ApiError(400, "请检查筛选条件");
         String text = SearchKey.normalize(field(q, "关键词", 100, false));
-        return store.tx(false, c -> {
+        return transactions.read(c -> {
             LocalDate day = today();
+            var filter = new LeasePageFilter(
+                    text, text.contains("-"), day.toString(), day.plusDays(30).toString());
+            var totals = LeaseRepository.totals(c, filter);
             var counts = new LinkedHashMap<String, Integer>();
-            TABS.forEach(name -> counts.put(name, 0));
-            var items = new ArrayList<Lease>();
-            var rows = Mappers.call(c, LeaseMapper.class, mapper -> mapper.search(text, text.contains("-")));
-            for (var row : rows) {
-                var lease = LeaseService.read(row, day, null);
-                for (String name : TABS) {
-                    if (!matchesTab(name, lease)) continue;
-                    counts.merge(name, 1, Integer::sum);
-                    if (name.equals(tab)) items.add(lease);
-                }
-            }
-            int current = Math.max(1, Math.min(page, (items.size() + size - 1) / size));
-            int from = (current - 1) * size;
-            return new Page(
-                    List.copyOf(items.subList(from, Math.min(items.size(), from + size))),
-                    current,
-                    counts,
-                    day.toString());
+            counts.put("全部租约", totals.all());
+            counts.put("待收款", totals.due());
+            counts.put("已欠租", totals.overdue());
+            counts.put("即将到期", totals.expiring());
+            counts.put("待退租", totals.checkout());
+            counts.put("待结算", totals.settling());
+            counts.put("已结束", totals.closed());
+            long count = counts.get(tab);
+            int current = (int) Math.max(1, Math.min(page, (count + size - 1) / size));
+            List<Lease> items = count == 0
+                    ? List.of()
+                    : LeaseRepository.page(c, filter, tab, size, (current - 1L) * size).stream()
+                            .map(row -> LeaseService.read(row, day, null))
+                            .toList();
+            return new Page(items, current, counts, day.toString(), HousePageService.revision(c, day));
         });
     }
 
-    private static boolean matchesTab(String name, Lease lease) {
-        return switch (name) {
-            case "全部租约" -> true;
-            case "待收款" -> lease.balance().due() > 0 || lease.depositDue() > 0;
-            case "已欠租" -> lease.balance().overdue() > 0;
-            case "即将到期" -> lease.expiring();
-            default -> name.equals(lease.state());
-        };
-    }
-
     public Detail detail(long id) throws SQLException {
-        return store.tx(false, c -> load(c, id));
+        return transactions.read(c -> load(c, id));
     }
 
     public static Detail load(Connection c, long id) throws SQLException {
         LocalDate day = today();
         var bills = new ArrayList<Bill>();
-        var row = Mappers.call(c, LeaseMapper.class, mapper -> mapper.detail(id));
+        var row = LeaseRepository.detail(c, id);
         if (row == null) throw new ApiError(404, "租约不存在");
         Lease lease = LeaseService.read(row, day, bills);
-        var payments = Mappers.call(c, LeasePaymentMapper.class, mapper -> mapper.forLease(id)).stream()
+        var payments = LeaseRepository.payments(c, id).stream()
                 .map(payment -> new Entry(
                         payment.id(),
                         payment.category(),

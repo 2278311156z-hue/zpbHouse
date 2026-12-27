@@ -355,6 +355,8 @@ async function exercise(){
   assert.match(await changes.nth(1).innerText(),/押二付六[\s\S]*押一付一/)
   assert.ok((await changes.filter({hasText:'添加跟进'}).count())===1)
   await click('关闭')
+  await checkHouseMerge(admin)
+  await checkLeaseDiscard()
   await nav('地址管理')
   await text('桐花苑')
   assert.equal(await p.getByRole('button',{name:'编辑',exact:true}).count(),0)
@@ -398,6 +400,65 @@ async function exercise(){
   assert.deepEqual(errors,[])
   console.log('Admin and staff workflow PASS')
 }
+async function checkHouseMerge(admin) {
+  const url = origin + '/api/houses/1'
+  const csrf = (await (await admin.request.get(origin + '/api/session')).json()).csrf
+  const read = async () => (await admin.request.get(url)).json()
+  async function change(fields) {
+    const data = { ...await read(), ...fields }
+    const response = await admin.request.put(url, {headers:{'X-CSRF-TOKEN':csrf}, data})
+    assert.ok(response.ok(), await response.text())
+  }
+  const editor = p.getByRole('dialog', {name:'编辑房源'})
+  const comparison = p.getByRole('dialog', {name:'核对房源修改'})
+  const apply = comparison.getByRole('button', {name:'合并到草稿'})
+  const notes = editor.getByLabel('房源备注')
+  const tags = editor.getByLabel('房源标签')
+  await click('编辑')
+  await notes.fill('员工的草稿')
+  await tags.fill('近地铁')
+  await change({notes:'管理员备注', keys:'一楼前台'})
+  await click('保存房源')
+  await comparison.waitFor()
+  assert.equal(await apply.isDisabled(),true)
+  await click('返回编辑')
+  assert.equal(await notes.inputValue(),'员工的草稿')
+  await click('保存房源')
+  await comparison.getByRole('group',{name:'房源备注'}).getByRole('radio',{name:'我的修改'}).check()
+  await apply.click()
+  assert.equal(await notes.inputValue(),'员工的草稿')
+  assert.equal(await tags.inputValue(),'近地铁')
+  assert.equal(await editor.getByLabel('钥匙保管').inputValue(),'一楼前台')
+  assert.equal((await read()).notes,'管理员备注')
+  // 合并后再次出现并发修改，仍需使用最新版本核对，不能直接覆盖。
+  await change({notes:'已复核'})
+  await click('保存房源')
+  await comparison.getByRole('group',{name:'房源备注'}).getByRole('radio',{name:'服务器最新'}).check()
+  await apply.click()
+  await click('保存房源')
+  await editor.waitFor({state:'detached'})
+  const saved = await read()
+  assert.equal(saved.notes,'已复核')
+  assert.equal(saved.keys,'一楼前台')
+  assert.equal(saved.tags,'近地铁')
+  console.log('Concurrent house edits, explicit conflict choices and version recheck PASS')
+}
+
+async function checkLeaseDiscard() {
+  await nav('租约与收租')
+  await click('新增租约')
+  const editor = p.getByRole('dialog', {name:'新增租约'})
+  const tenant = editor.getByLabel('租客姓名')
+  await tenant.fill('待确认')
+  await p.keyboard.press('Escape')
+  await click('继续编辑')
+  assert.equal(await tenant.inputValue(),'待确认')
+  await editor.getByRole('button',{name:'取消',exact:true}).click()
+  await click('放弃修改')
+  await editor.waitFor({state:'detached'})
+  console.log('Lease draft discard guard PASS')
+}
+
 async function checkAddresses(){
   await nav('地址管理')
   assert.equal(await p.locator('.network').count(),0)
@@ -596,9 +657,69 @@ book.save(path+'upload.xlsx')`,work])
   await click('确认恢复')
   await click('撤销恢复')
   await text('已撤销恢复，继续使用当前数据。')
+  assert.equal(await p.getByRole('button', { name: '重新检测' }).count(), 0)
   await p.keyboard.press('Escape')
   await p.locator('dialog').waitFor({state:'detached'})
+  await checkBackupMirror()
   console.log('Excel filtered workbook, preview and local backup controls PASS')
+}
+async function checkBackupMirror() {
+  // 只模拟异盘接口，演示服务不检测、不写入宿主机的其他硬盘。
+  const dialog = p.getByRole('dialog', { name: '备份与恢复' })
+  const detect = dialog.getByRole('button', { name: '重新检测' })
+  const backup = dialog.getByRole('button', { name: '立即备份' })
+  const localPath = 'C:\\ProgramData\\QijuHouse\\backups'
+  const path = 'E:\\栖居备份'
+  const createdAt = Date.UTC(2026, 11, 26, 3, 4, 5)
+  const item = { id: 'test-copy', createdAt, kind: 'manual', size: 1024 }
+  const local = { items: [item], busy: '', pending: '', message: '', error: '' }
+  const mirror = { status: 'missing', path: '', ids: [], message: '', lastSuccess: 0 }
+  let legacy = false
+  let checks = 0
+  const pattern = '**/api/backups**'
+  await p.route(pattern, async route => {
+    const req = route.request()
+    if (req.url().endsWith('/mirror') && req.method() === 'POST') {
+      checks++
+      mirror.status = 'checking'
+    } else if (req.method() !== 'GET') {
+      return route.abort()
+    } else if (mirror.status === 'checking') {
+      Object.assign(mirror, { status: 'copying', path })
+    } else if (mirror.status === 'copying') {
+      Object.assign(mirror, { status: 'synced', lastSuccess: createdAt, ids: [item.id] })
+    }
+    await route.fulfill({ json: legacy ? local : { ...local, localPath, mirror } })
+  })
+  try {
+    await p.locator('.account').click()
+    await click('备份与恢复')
+    await text(localPath)
+    await text('未检测到独立硬盘，仅保留本机备份。')
+    await detect.click()
+    await text('检测中')
+    assert.equal(await detect.isDisabled(), true)
+    assert.equal(await backup.isEnabled(), true)
+    await text('复制中')
+    await text(path)
+    assert.equal(await backup.isEnabled(), true)
+    await dialog.getByRole('button', { name: '恢复', exact: true }).click()
+    await text('恢复到 2026-12-26 11:04:05？')
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await text('已同步')
+    await text('上次成功 2026-12-26 11:04:05')
+    await dialog.getByRole('cell', { name: '已备份' }).waitFor()
+    assert.equal(checks, 1)
+    assert.equal(await detect.isEnabled(), true)
+    legacy = true
+    await dialog.getByRole('button', { name: '刷新' }).click()
+    await detect.waitFor({ state: 'detached' })
+    assert.equal(await backup.isEnabled(), true)
+    await p.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+  } finally {
+    await p.unroute(pattern)
+  }
 }
 async function checkFixedLayout(){
   for(const [width,height] of [[1440,900],[1200,670],[1024,680],[820,590],[700,480]]){

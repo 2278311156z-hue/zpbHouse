@@ -1,37 +1,39 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Monitor, RefreshCw, X } from '@lucide/vue'
-import { api, explain, session } from './api'
+import { explain, session } from './api'
+import { changeRelease, clientSnapshot } from './api/clientRelease'
 import { dateText } from './utils/format'
 import Modal from './Modal.vue'
+import type { Device, Pilot, PilotAction, ReleaseChange } from './types/clientRelease'
 
-type Device = {
-  id: string
-  name: string
-  ip: string
-  build: number
-  lastSeen: number
-  online: boolean
-  legacy: boolean
-  state: 'idle' | 'countdown' | 'downloading' | 'installing' | 'restarting' | 'failed' | 'updated' | 'closed'
-}
-type Snapshot = { build: number; force: boolean; devices: Device[] }
 const props = defineProps<{ publishing: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const devices = ref<Device[]>([])
+const pilot = ref<Pilot | null>()
+const targetIds = computed(() => new Set(pilot.value?.targets))
+const completed = computed(
+  () =>
+    devices.value.filter((item) => targetIds.value.has(item.id) && item.build >= targetBuild(item)).length,
+)
 const ready = ref(false)
 const error = ref('')
 const saving = ref(false)
-const change = ref<{ build: number; force: boolean }>()
+const change = ref<ReleaseChange>()
+const title = computed(() => {
+  if (change.value?.action === 'promote') return '转为全员发布'
+  if (change.value?.action === 'cancel') return '取消试点'
+  return '更改更新方式'
+})
 const changeError = ref('')
 const active = ref('全部电脑')
 const filters = computed(() => [
   { name: '全部电脑', items: devices.value },
   { name: '在线', items: devices.value.filter((item) => item.online) },
-  { name: '待更新', items: devices.value.filter((item) => item.build < session.clientBuild) },
+  { name: '待更新', items: devices.value.filter((item) => item.build < targetBuild(item)) },
   {
     name: '更新失败',
-    items: devices.value.filter((item) => item.state === 'failed' && item.build < session.clientBuild),
+    items: devices.value.filter((item) => item.state === 'failed' && item.build < targetBuild(item)),
   },
 ])
 const rows = computed(() => filters.value.find((filter) => filter.name === active.value)!.items)
@@ -42,15 +44,21 @@ const states = {
   restarting: '正在重启',
   failed: '更新失败',
 }
+function targetBuild(item: Device) {
+  return pilot.value && targetIds.value.has(item.id) ? pilot.value.build : session.clientBuild
+}
 function status(item: Device) {
-  if (!session.clientBuild) return '尚未发布'
-  if (item.build > session.clientBuild) return '高于发布版本'
-  if (item.build === session.clientBuild) return item.state === 'updated' ? '更新成功' : '已是最新'
+  const build = targetBuild(item)
+  const force = pilot.value && targetIds.value.has(item.id) ? pilot.value.force : session.clientForce
+  if (!build) return '尚未发布'
+  if (item.build > build) return '高于发布版本'
+  if (item.build === build) return item.state === 'updated' ? '更新成功' : '已是最新'
+  if (targetIds.value.has(item.id) && !item.pilotCapable) return '需先升级客户端'
   if (item.state === 'failed') return states.failed
   if (item.legacy) return '需手动更新'
-  if (!item.online) return session.clientForce ? '上线后更新' : '待更新'
+  if (!item.online) return force ? '上线后更新' : '待更新'
   if (item.state === 'idle' || item.state === 'updated' || item.state === 'closed') {
-    return session.clientForce ? '等待强制更新' : '待更新'
+    return force ? '等待强制更新' : '待更新'
   }
   return states[item.state]
 }
@@ -71,16 +79,12 @@ async function refresh() {
   if (closed || props.publishing || change.value) return
   const request = generation
   try {
-    const data = await api<Snapshot>('client-release/devices')
+    const data = await clientSnapshot()
     if (request !== generation) return
     session.clientBuild = data.build
     session.clientForce = data.force
-    devices.value = data.devices.sort(
-      (a, b) =>
-        Number(b.online) - Number(a.online) ||
-        a.name.localeCompare(b.name, 'zh-CN') ||
-        a.ip.localeCompare(b.ip),
-    )
+    pilot.value = data.pilot
+    devices.value = data.devices
     ready.value = true
     error.value = ''
   } catch (e) {
@@ -94,6 +98,12 @@ function review() {
   changeError.value = ''
   change.value = { build: session.clientBuild, force: !session.clientForce }
 }
+function reviewPilot(action: PilotAction) {
+  if (!pilot.value) return
+  pause()
+  changeError.value = ''
+  change.value = { action, revision: pilot.value.revision, build: pilot.value.build, force: false }
+}
 function cancel() {
   if (saving.value) return
   change.value = undefined
@@ -103,8 +113,10 @@ async function confirm() {
   if (!change.value || saving.value || !session.local) return
   saving.value = true
   try {
-    await api('client-release/mode', 'POST', change.value)
-    session.clientForce = change.value.force
+    const policy = await changeRelease(change.value)
+    session.clientBuild = policy.build
+    session.clientForce = policy.force
+    if (change.value.action) pilot.value = null
     change.value = undefined
     void refresh()
   } catch (e) {
@@ -130,7 +142,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="release between">
       <div class="row">
-        <span>最新版本</span><strong>{{ session.clientBuild || '尚未发布' }}</strong>
+        <span>全员版本</span><strong>{{ session.clientBuild || '尚未发布' }}</strong>
         <template v-if="session.clientBuild">
           <span class="badge" :class="session.clientForce ? 'orange' : 'sky'">{{
             session.clientForce ? '强制更新' : '普通更新'
@@ -140,7 +152,20 @@ onBeforeUnmount(() => {
           </button>
         </template>
       </div>
-      <slot />
+      <slot v-if="!pilot" />
+    </div>
+    <div v-if="pilot" class="release between">
+      <div class="row">
+        <span>试点版本</span><strong>{{ pilot.build }}</strong>
+        <span class="badge" :class="pilot.force ? 'orange' : 'sky'">{{
+          pilot.force ? '强制更新' : '普通更新'
+        }}</span>
+        <small>已更新 {{ completed }} / {{ pilot.targets.length }} 台</small>
+      </div>
+      <div v-if="session.local" class="row">
+        <button class="link" :disabled="!!error" @click="reviewPilot('cancel')">取消试点</button>
+        <button class="primary" :disabled="!!error" @click="reviewPilot('promote')">转为全员发布</button>
+      </div>
     </div>
     <div class="between device-filters">
       <div class="row">
@@ -180,13 +205,15 @@ onBeforeUnmount(() => {
             <td :title="item.ip">
               {{ item.ip === '127.0.0.1' || item.ip === '::1' ? session.lan || '服务器本机' : item.ip }}
             </td>
-            <td class="build">{{ item.build || '—' }}</td>
+            <td class="build">
+              {{ item.build || '—' }} <span v-if="targetIds.has(item.id)" class="badge sky">试点</span>
+            </td>
             <td>
               <span class="badge" :class="{ green: item.online }">{{ item.online ? '在线' : '离线' }}</span>
             </td>
             <td
               :class="
-                item.build >= session.clientBuild
+                item.build >= targetBuild(item)
                   ? 'success'
                   : item.state === 'failed'
                     ? 'red'
@@ -215,14 +242,23 @@ onBeforeUnmount(() => {
       <small v-if="!session.local">请在服务器本机发布或更改更新方式。</small>
     </footer>
   </Modal>
-  <Modal v-if="change" title="更改更新方式" @close="cancel">
+  <Modal v-if="change" :title="title" @close="cancel">
     <div class="dialog-title">
       <Monitor />
-      <h2>更改更新方式</h2>
+      <h2>{{ title }}</h2>
       <button class="icon" aria-label="关闭" :disabled="saving" @click="cancel"><X /></button>
     </div>
     <div class="form-stack">
-      <strong>将版本 {{ change.build }} 切换为{{ change.force ? '强制更新' : '普通更新' }}？</strong>
+      <template v-if="change.action === 'promote'">
+        <strong>向所有电脑发布版本 {{ change.build }} 并更新公开下载？</strong>
+        <label class="row"
+          ><input type="checkbox" v-model="change.force" :disabled="saving" />对全员强制更新</label
+        >
+      </template>
+      <strong v-else-if="change.action === 'cancel'"
+        >取消版本 {{ change.build }} 的试点？所有电脑将使用原全员更新策略。</strong
+      >
+      <strong v-else>将版本 {{ change.build }} 切换为{{ change.force ? '强制更新' : '普通更新' }}？</strong>
       <p v-if="change.force">
         请先通知员工保存工作。低于此版本的客户端（包括本机）检测到更新后，倒计时 60
         秒将自动更新并重启，未保存的内容可能丢失。离线电脑下次连接时更新，旧版客户端首次需手动确认。
@@ -233,7 +269,7 @@ onBeforeUnmount(() => {
     <div class="dialog-actions">
       <button :disabled="saving" @click="cancel">取消</button>
       <button :disabled="saving" :class="change.force ? 'danger' : 'primary'" @click="confirm">
-        确认切换
+        {{ change.action ? '确认' + title : '确认切换' }}
       </button>
     </div>
   </Modal>

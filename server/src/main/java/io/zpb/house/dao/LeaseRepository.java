@@ -2,20 +2,75 @@ package io.zpb.house.dao;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import io.zpb.house.dao.entity.LeaseEntity;
+import io.zpb.house.dao.entity.LeasePageFilter;
 import io.zpb.house.dao.entity.LeasePaymentEntity;
 import io.zpb.house.dao.entity.LeaseRenewalEntity;
+import io.zpb.house.dao.entity.LeaseRow;
+import io.zpb.house.dao.entity.LeaseTotals;
 import io.zpb.house.dao.mapper.LeaseMapper;
+import io.zpb.house.dao.mapper.LeasePageMapper;
+import io.zpb.house.dao.mapper.LeasePageMapper.Snapshot;
 import io.zpb.house.dao.mapper.LeasePaymentMapper;
 import io.zpb.house.dao.mapper.LeaseRenewalMapper;
 import io.zpb.house.model.Actor;
+import io.zpb.house.model.LeaseModels.Lease;
 import io.zpb.house.model.LeaseTerms;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.List;
 
 /** 租约写入所需的查询和更新，沿用业务层传入的事务连接。 */
 public final class LeaseRepository {
     private LeaseRepository() {}
+
+    public static LeaseRow detail(Connection c, long id) throws SQLException {
+        return Mappers.call(c, LeaseMapper.class, mapper -> mapper.detail(id));
+    }
+
+    public static List<LeasePaymentMapper.Payment> payments(Connection c, long id) throws SQLException {
+        return Mappers.call(c, LeasePaymentMapper.class, mapper -> mapper.forLease(id));
+    }
+
+    public static List<LeaseRow> missing(Connection c, long cursor) throws SQLException {
+        return Mappers.call(c, LeasePageMapper.class, m -> m.missing(cursor));
+    }
+
+    public static void index(Connection c, List<Lease> leases) throws SQLException {
+        var rows = leases.stream()
+                .map(lease -> new Snapshot(
+                        lease.id(),
+                        lease.version(),
+                        lease.balance().nextDate(),
+                        lease.deposit() > lease.held(),
+                        lease.held() > 0 || lease.received() > lease.balance().total()))
+                .toList();
+        Mappers.call(c, LeasePageMapper.class, mapper -> {
+            mapper.index(rows);
+            return null;
+        });
+    }
+
+    public static LeaseTotals totals(Connection c, LeasePageFilter filter) throws SQLException {
+        return Mappers.call(c, LeasePageMapper.class, mapper -> mapper.totals(filter));
+    }
+
+    public static List<LeaseRow> page(Connection c, LeasePageFilter filter, String tab, int size, long offset)
+            throws SQLException {
+        return Mappers.call(c, LeasePageMapper.class, mapper -> mapper.page(filter, tab, size, offset));
+    }
+
+    public static List<Long> starting(Connection c, LocalDate day) throws SQLException {
+        return Mappers.call(c, LeaseMapper.class, mapper -> mapper.starting(day.toString()));
+    }
+
+    public static String earliestStart(Connection c, long id, LocalDate day) throws SQLException {
+        return Mappers.call(c, LeaseMapper.class, mapper -> mapper.earliestStart(id, day.toString()));
+    }
+
+    public static List<LeaseRow> forHouse(Connection c, long id) throws SQLException {
+        return Mappers.call(c, LeaseMapper.class, mapper -> mapper.forHouse(id));
+    }
 
     public record Overlap(String start, String end) {}
 

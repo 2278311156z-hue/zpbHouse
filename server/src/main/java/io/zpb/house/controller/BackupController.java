@@ -30,6 +30,11 @@ public final class BackupController {
         return backups.create();
     }
 
+    @PostMapping("/mirror")
+    public State mirror(HttpServletRequest req) throws IOException {
+        return backups.mirror(req.getRemoteAddr());
+    }
+
     @PostMapping("/{id}/restore")
     public State restore(@PathVariable String id, HttpServletRequest req) throws IOException {
         return backups.restore(id, req.getRemoteAddr());

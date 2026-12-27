@@ -2,6 +2,8 @@ package io.zpb.house.dao.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import io.zpb.house.dao.entity.HouseEntity;
+import io.zpb.house.dao.entity.HouseIndexEntry;
+import io.zpb.house.dao.entity.NewFollow;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 
@@ -36,29 +38,6 @@ public interface HouseMapper extends BaseMapper<HouseEntity> {
 
     record Task(long houseId, boolean done) {}
 
-    record NewFollow(
-            long houseId,
-            long authorId,
-            long createdAt,
-            String method,
-            String subject,
-            String content,
-            String nextDate,
-            Long assigneeId) {}
-
-    record IndexEntry(
-            long id,
-            String status,
-            String district,
-            String community,
-            String orientation,
-            String decoration,
-            int bedrooms,
-            double area,
-            double rent,
-            String keywords,
-            Long communityId) {}
-
     List<HouseRow> findHouses(@Param("ids") List<Long> ids, @Param("deleted") boolean deleted);
 
     List<PhotoRow> findPhotos(@Param("ids") List<Long> ids, @Param("deleted") boolean deleted);
@@ -78,7 +57,7 @@ public interface HouseMapper extends BaseMapper<HouseEntity> {
 
     List<Archive> missingIndex(long afterId);
 
-    int addIndex(IndexEntry entry);
+    int addIndex(HouseIndexEntry entry);
 
     int addEvent(
             @Param("id") long id, @Param("actor") long actor, @Param("event") String event, @Param("now") long now);

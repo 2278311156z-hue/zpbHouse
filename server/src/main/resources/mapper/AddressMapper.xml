@@ -13,7 +13,7 @@
     SELECT EXISTS(SELECT 1 FROM address_source WHERE checksum=#{checksum})
   </select>
 
-  <select id="importedAddresses" resultType="io.zpb.house.dao.mapper.AddressMapper$AddressPair">
+  <select id="importedAddresses" resultType="io.zpb.house.dao.entity.AddressPair">
     SELECT district_key, community_key FROM address_seed
   </select>
 
@@ -46,7 +46,7 @@
     INSERT OR REPLACE INTO address_source(id, checksum) VALUES(1, #{checksum})
   </insert>
 
-  <select id="unlinkedAddresses" resultType="io.zpb.house.dao.mapper.AddressMapper$AddressPair">
+  <select id="unlinkedAddresses" resultType="io.zpb.house.dao.entity.AddressPair">
     SELECT DISTINCT district, community FROM house_index
     WHERE community_id IS NULL ORDER BY district, community LIMIT #{limit}
   </select>
@@ -88,7 +88,7 @@
   </select>
 
   <!-- 先尝试原名，再尝试带区县后缀的显示名。名称本身也可能包含连字符。 -->
-  <select id="lookup" resultType="io.zpb.house.dao.mapper.AddressMapper$LocationRow">
+  <select id="lookup" resultType="io.zpb.house.dao.entity.LocationRow">
     SELECT a.id, d.name AS district, a.name AS community
     FROM address_community a JOIN address_district d ON d.id=a.district_id
     WHERE a.id != #{except} AND (a.name_key=#{key}

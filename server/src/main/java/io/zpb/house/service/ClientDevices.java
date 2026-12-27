@@ -26,13 +26,14 @@ public final class ClientDevices {
             String state,
             long lastSeen,
             boolean online,
-            boolean legacy) {
+            boolean legacy,
+            Boolean pilotCapable) {
         boolean live(long now) {
             return online && now - lastSeen < 45_000;
         }
 
         Device asOf(long now) {
-            return new Device(id, name, ip, build, state, lastSeen, live(now), legacy);
+            return new Device(id, name, ip, build, state, lastSeen, live(now), legacy, pilotCapable);
         }
     }
 
@@ -73,7 +74,16 @@ public final class ClientDevices {
                 // After restart the last contact time remains visible but we require a fresh heartbeat.
                 rows.put(
                         row.id,
-                        new Device(row.id, row.name, row.ip, row.build, row.state, row.lastSeen, false, row.legacy));
+                        new Device(
+                                row.id,
+                                row.name,
+                                row.ip,
+                                row.build,
+                                row.state,
+                                row.lastSeen,
+                                false,
+                                row.legacy,
+                                Boolean.TRUE.equals(row.pilotCapable)));
             }
         } catch (IOException | RuntimeException e) {
             LoggerFactory.getLogger(ClientDevices.class).warn("客户端状态历史不可用，等待重新连接");
@@ -84,7 +94,11 @@ public final class ClientDevices {
         return build >= 10_000_000_000_000L && build < 100_000_000_000_000L;
     }
 
-    public synchronized void accept(Report report, String ip, long now) {
+    public void accept(Report report, String ip, long now) {
+        accept(report, ip, now, false);
+    }
+
+    public synchronized void accept(Report report, String ip, long now, boolean pilotCapable) {
         if (report == null
                 || report.build == null
                 || !validBuild(report.build)
@@ -138,7 +152,8 @@ public final class ClientDevices {
                         state,
                         now,
                         !state.equals("closed"),
-                        legacy));
+                        legacy,
+                        !legacy && pilotCapable));
         dirty = true;
     }
 
@@ -150,6 +165,25 @@ public final class ClientDevices {
                         .thenComparing(Device::name)
                         .thenComparing(Device::ip))
                 .toList();
+    }
+
+    synchronized void validateTargets(List<String> targets, long build) {
+        if (targets == null
+                || targets.isEmpty()
+                || targets.size() > LIMIT
+                || targets.stream().distinct().count() != targets.size()) {
+            throw new ApiError(400, "请选择一台或多台试点电脑");
+        }
+        for (String id : targets) {
+            var row = rows.get(id);
+            if (row == null
+                    || row.legacy
+                    || !Boolean.TRUE.equals(row.pilotCapable)
+                    || !ID.matcher(id).matches()) {
+                throw new ApiError(400, "所选电脑不支持试点，请先升级到支持试点的客户端");
+            }
+            if (row.build >= build) throw new ApiError(409, "试点包版本须高于所选电脑的当前版本");
+        }
     }
 
     public synchronized void flush() {

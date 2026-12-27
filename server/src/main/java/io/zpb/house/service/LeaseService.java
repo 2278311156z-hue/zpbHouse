@@ -1,9 +1,9 @@
 package io.zpb.house.service;
 
-import io.zpb.house.dao.Mappers;
+import io.zpb.house.dao.HouseTransactions;
+import io.zpb.house.dao.LeaseRepository;
 import io.zpb.house.dao.SchemaScripts;
 import io.zpb.house.dao.entity.LeaseRow;
-import io.zpb.house.dao.mapper.LeaseMapper;
 import io.zpb.house.model.LeaseModels.Balance;
 import io.zpb.house.model.LeaseModels.Bill;
 import io.zpb.house.model.LeaseModels.Lease;
@@ -23,24 +23,38 @@ public final class LeaseService {
     }
 
     public static void install(Connection c) throws SQLException {
-        SchemaScripts.run(c, "leases.sql");
+        HouseTransactions.transaction(c, true, connection -> {
+            SchemaScripts.run(connection, "leases.sql");
+            // 缺失或版本落后时才分批补齐。派生索引和原始流水严格分离。
+            LocalDate day = today();
+            long cursor = 0;
+            while (true) {
+                var rows = LeaseRepository.missing(connection, cursor);
+                if (rows.isEmpty()) break;
+                LeaseRepository.index(
+                        connection,
+                        rows.stream().map(row -> read(row, day, null)).toList());
+                cursor = rows.getLast().id();
+            }
+            return null;
+        });
     }
 
     public static List<Long> starting(Connection c, LocalDate day) throws SQLException {
-        return Mappers.call(c, LeaseMapper.class, mapper -> mapper.starting(day.toString()));
+        return LeaseRepository.starting(c, day);
     }
 
     /** 过期但尚未办理退租时保留在租标记，避免误判为空置。 */
     public static String status(Connection c, long id) throws SQLException {
         LocalDate day = today();
-        String start = Mappers.call(c, LeaseMapper.class, mapper -> mapper.earliestStart(id, day.toString()));
+        String start = LeaseRepository.earliestStart(c, id, day);
         if (start == null) return null;
         return LocalDate.parse(start).isAfter(day) ? "待入住" : "在租";
     }
 
     public static boolean unsettled(Connection c, long id) throws SQLException {
         LocalDate day = today();
-        var rows = Mappers.call(c, LeaseMapper.class, mapper -> mapper.forHouse(id));
+        var rows = LeaseRepository.forHouse(c, id);
         return rows.stream().map(row -> read(row, day, null)).anyMatch(lease -> !"已结束".equals(lease.state()));
     }
 

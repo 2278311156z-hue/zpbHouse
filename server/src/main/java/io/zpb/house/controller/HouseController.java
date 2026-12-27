@@ -1,6 +1,9 @@
 package io.zpb.house.controller;
 
 import io.zpb.house.model.HouseForm;
+import io.zpb.house.model.dto.FollowInput;
+import io.zpb.house.model.dto.PhotoOrder;
+import io.zpb.house.model.vo.HouseViews;
 import io.zpb.house.service.HouseAlbum;
 import io.zpb.house.service.HouseService;
 import java.sql.SQLException;
@@ -22,25 +25,24 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api")
 public record HouseController(HouseService store, HouseAlbum album) {
-    public record Order(List<Long> ids) {}
 
     @GetMapping("/houses")
-    public List<HouseService.View> list(@RequestParam(defaultValue = "false") boolean deleted) throws SQLException {
+    public List<HouseViews.View> list(@RequestParam(defaultValue = "false") boolean deleted) throws SQLException {
         return store.list(deleted);
     }
 
     @GetMapping("/houses/{id}")
-    public HouseService.View get(@PathVariable long id) throws SQLException {
+    public HouseViews.View get(@PathVariable long id) throws SQLException {
         return store.get(id);
     }
 
     @PostMapping("/houses")
-    public HouseService.View create(@RequestBody HouseForm form) throws SQLException {
+    public HouseViews.View create(@RequestBody HouseForm form) throws SQLException {
         return store.save(null, form);
     }
 
     @PutMapping("/houses/{id}")
-    public HouseService.View update(@PathVariable long id, @RequestBody HouseForm form) throws SQLException {
+    public HouseViews.View update(@PathVariable long id, @RequestBody HouseForm form) throws SQLException {
         return store.save(id, form);
     }
 
@@ -55,7 +57,7 @@ public record HouseController(HouseService store, HouseAlbum album) {
     }
 
     @PostMapping("/houses/{id}/follows")
-    public void addFollow(@PathVariable long id, @RequestBody HouseService.FollowInput form) throws SQLException {
+    public void addFollow(@PathVariable long id, @RequestBody FollowInput form) throws SQLException {
         store.addFollow(id, form);
     }
 
@@ -93,7 +95,7 @@ public record HouseController(HouseService store, HouseAlbum album) {
     }
 
     @PostMapping("/houses/{id}/order")
-    public void order(@PathVariable long id, @RequestBody Order order) throws SQLException {
+    public void order(@PathVariable long id, @RequestBody PhotoOrder order) throws SQLException {
         album.order(id, order.ids());
     }
 }

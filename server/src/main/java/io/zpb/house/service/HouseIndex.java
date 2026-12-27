@@ -1,11 +1,12 @@
 package io.zpb.house.service;
 
+import io.zpb.house.dao.HouseRepository;
 import io.zpb.house.dao.HouseTransactions;
-import io.zpb.house.dao.Mappers;
 import io.zpb.house.dao.SchemaScripts;
-import io.zpb.house.dao.mapper.HouseMapper;
+import io.zpb.house.dao.entity.HouseIndexEntry;
 import io.zpb.house.model.HouseForm;
 import io.zpb.house.model.SearchKey;
+import io.zpb.house.model.vo.HouseViews;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.regex.Pattern;
@@ -35,7 +36,7 @@ public final class HouseIndex {
         long last = 0;
         while (true) {
             long cursor = last;
-            var batch = Mappers.call(c, HouseMapper.class, m -> m.missingIndex(cursor));
+            var batch = HouseRepository.missingIndex(c, cursor);
             for (var row : batch) {
                 last = row.id();
                 index(c, last, json.readValue(row.payload(), HouseForm.class), null);
@@ -45,7 +46,7 @@ public final class HouseIndex {
     }
 
     private static String keywords(long id, HouseForm f) {
-        StringBuilder text = new StringBuilder(HouseService.code(id));
+        StringBuilder text = new StringBuilder(HouseViews.code(id));
         text.append('|').append(f.district()).append(f.community()).append(f.building());
         if (BUILDING.matcher(f.building()).matches()) text.append("栋");
         text.append(f.unit());
@@ -60,7 +61,7 @@ public final class HouseIndex {
     }
 
     public static void index(Connection c, long id, HouseForm f, Long communityId) throws SQLException {
-        var entry = new HouseMapper.IndexEntry(
+        var entry = new HouseIndexEntry(
                 id,
                 f.status(),
                 f.district(),
@@ -72,6 +73,6 @@ public final class HouseIndex {
                 f.rent().doubleValue(),
                 keywords(id, f),
                 communityId);
-        Mappers.call(c, HouseMapper.class, mapper -> mapper.addIndex(entry));
+        HouseRepository.addIndex(c, entry);
     }
 }

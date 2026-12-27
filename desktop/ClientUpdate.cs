@@ -105,9 +105,14 @@ namespace Qiju
             }
         }
 
-        internal static ClientUpdate Download(Uri origin)
+        internal static ClientUpdate Download(Uri origin, CookieContainer heartbeatCookies = null)
         {
             var request = WebRequest.CreateHttp(new Uri(origin, "/client/HouseClient.zip"));
+            if (heartbeatCookies != null)
+            {
+                request.CookieContainer = heartbeatCookies;
+                request.Headers["X-Qiju-Pilot"] = "1";
+            }
             request.AllowAutoRedirect = false;
             request.Proxy = null;
             request.Timeout = request.ReadWriteTimeout = 15000;

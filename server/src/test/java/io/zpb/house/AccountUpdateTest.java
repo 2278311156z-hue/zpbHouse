@@ -9,7 +9,6 @@ import io.zpb.house.dao.Db;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.AccountModels;
 import io.zpb.house.service.AccountService;
-import io.zpb.house.service.HouseService;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,7 +17,7 @@ class AccountUpdateTest {
     @Test
     void invalidRecipientRollsBackProfileAndTicketRevision(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
-        new HouseService(db);
+        TestServices.houses(db);
         var accounts = new AccountService(db);
         var admin = accounts.create(new AccountModels.Form("管理员", "13900000001", true, true, "123456", null), true);
         var staff = accounts.create(new AccountModels.Form("员工", "13900000002", false, true, null, null), false);

@@ -3,20 +3,31 @@ package io.zpb.house;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.zpb.house.controller.BackupController;
+import io.zpb.house.dao.BackupDisks;
+import io.zpb.house.dao.BackupDisks.Volume;
 import io.zpb.house.dao.BackupFiles;
 import io.zpb.house.dao.Db;
 import io.zpb.house.exception.ApiError;
+import io.zpb.house.model.AccountModels;
 import io.zpb.house.model.Actor;
 import io.zpb.house.model.HouseForm;
 import io.zpb.house.security.BackupWriteGate;
+import io.zpb.house.service.AccountService;
+import io.zpb.house.service.BackupMirror;
 import io.zpb.house.service.BackupService;
-import io.zpb.house.service.HouseService;
+import io.zpb.house.service.LeaseQueries;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +42,12 @@ final class BackupTest {
     @TempDir
     Path temp;
 
+    @TempDir
+    Path disks;
+
+    private static final long FREE_BYTES = 1L << 40;
+    private final String volumeId = UUID.randomUUID().toString();
+    private volatile List<Volume> mounted = List.of();
     private Db db;
     private BackupFiles backups;
     private final String photoId = UUID.randomUUID().toString();
@@ -52,7 +69,7 @@ final class BackupTest {
     @BeforeEach
     void setup() throws Exception {
         db = new Db(temp.toString());
-        var store = new HouseService(db);
+        var store = TestServices.houses(db);
         request(true, true);
         try (var c = db.open()) {
             FixtureSql.update(
@@ -132,7 +149,7 @@ final class BackupTest {
         assertEquals("thumb", Files.readString(thumb));
         assertEquals("real", Files.readString(license));
         assertEquals("updated", Files.readString(config));
-        assertEquals(1, new HouseService(db).get(1).photos().size());
+        assertEquals(1, TestServices.houses(db).get(1).photos().size());
         assertFalse(backups.hasPending());
         var safety = backups.list().stream()
                 .filter(x -> x.kind().equals("safety"))
@@ -168,8 +185,7 @@ final class BackupTest {
         assertEquals(1, backups.list().size());
     }
 
-    @Test
-    void restoresLeasesPaymentsAndAddressHistoryAsOneSnapshot() throws Exception {
+    private void addLeaseWithPayment() throws SQLException {
         try (var c = db.open()) {
             FixtureSql.update(
                     c,
@@ -184,6 +200,11 @@ final class BackupTest {
                     VALUES(1,'租金',12345,'2026-01-01','',1,1)
                     """);
         }
+    }
+
+    @Test
+    void restoresLeasesPaymentsAndAddressHistoryAsOneSnapshot() throws Exception {
+        addLeaseWithPayment();
         var item = manual();
         try (var c = db.open()) {
             FixtureSql.update(c, "UPDATE lease_payments SET delta=222");
@@ -206,6 +227,10 @@ final class BackupTest {
             assertEquals(12345, result.getInt(2));
             assertEquals("备份测试小区", result.getString(3));
         }
+        var queries = new LeaseQueries(TestServices.houses(db).transactions());
+        var page = queries.page("李", "全部租约", 1, 10);
+        assertEquals(1, page.counts().get("全部租约"));
+        assertEquals(12345, page.items().getFirst().received());
     }
 
     @Test
@@ -233,18 +258,22 @@ final class BackupTest {
 
     @Test
     void onlyLocalAdminMayRestoreAndPendingModeRejectsNewWrites() throws Exception {
-        var service = new BackupService(db);
+        var service = new BackupService(db, new BackupMirror(db, dir -> List.of()));
         var api = new BackupController(service);
         var item = manual();
         var employee = request(false, true);
         assertEquals(403, assertThrows(ApiError.class, api::state).http());
         assertEquals(403, assertThrows(ApiError.class, api::create).http());
         assertEquals(
+                403, assertThrows(ApiError.class, () -> api.mirror(employee)).http());
+        assertEquals(
                 403,
                 assertThrows(ApiError.class, () -> api.restore(item.id(), employee))
                         .http());
         var remoteAdmin = request(true, false);
         assertEquals(1, api.state().items().size());
+        assertEquals(
+                403, assertThrows(ApiError.class, () -> api.mirror(remoteAdmin)).http());
         assertEquals(
                 403,
                 assertThrows(ApiError.class, () -> api.restore(item.id(), remoteAdmin))
@@ -262,6 +291,7 @@ final class BackupTest {
         assertEquals(item.id(), api.state().pending());
         assertEquals("", api.state().busy());
         assertEquals(409, assertThrows(ApiError.class, api::create).http());
+        assertEquals(409, assertThrows(ApiError.class, () -> api.mirror(local)).http());
         var gate = new BackupWriteGate(service);
         var response = new MockHttpServletResponse();
         local.setRequestURI("/api/houses");
@@ -271,16 +301,370 @@ final class BackupTest {
         api.cancel(local);
         assertFalse(service.pending());
         assertEquals("手动备份", api.create().busy());
-        await(api);
-        assertEquals(2, api.state().items().size());
+        var state = await(api);
+        assertEquals(2, state.items().size());
+        assertEquals("missing", state.mirror().status());
     }
 
-    private static void await(BackupController api) {
-        assertTimeout(Duration.ofSeconds(5), () -> {
-            var deadline = System.nanoTime() + Duration.ofSeconds(4).toNanos();
-            while (System.nanoTime() < deadline && !api.state().busy().isEmpty()) Thread.sleep(20);
-            assertEquals("", api.state().busy());
-            assertEquals("", api.state().error());
+    private BackupService backupService() {
+        BackupDisks fakeDisks = dir -> mounted;
+        return new BackupService(db, new BackupMirror(db, fakeDisks));
+    }
+
+    private static BackupService.State await(BackupController api) {
+        return await(api, true);
+    }
+
+    private static BackupService.State await(BackupController api, boolean includeMirror) {
+        return assertTimeout(Duration.ofSeconds(15), () -> {
+            var deadline = System.nanoTime() + Duration.ofSeconds(14).toNanos();
+            while (true) {
+                var state = api.state();
+                String status = state.mirror().status();
+                boolean scanning = status.equals("checking") || status.equals("copying");
+                if (state.busy().isEmpty() && (!includeMirror || !scanning)) {
+                    assertEquals("", state.error());
+                    return state;
+                }
+                if (System.nanoTime() >= deadline) fail("备份任务未完成，当前状态 " + state.busy() + " / " + status);
+                Thread.sleep(20);
+            }
         });
+    }
+
+    private static Path synced(BackupController api, Path volume) throws IOException {
+        var mirror = await(api).mirror();
+        assertEquals("synced", mirror.status());
+        assertTrue(mirror.lastSuccess() > 0);
+        Path path = Path.of(mirror.path()).toRealPath();
+        assertTrue(path.startsWith(volume.toRealPath()));
+        return path;
+    }
+
+    private static void copySnapshot(Path source, Path target) throws IOException {
+        Files.createDirectories(target.getParent());
+        try (var entries = Files.walk(source)) {
+            for (var entry : entries.toList()) {
+                Files.copy(entry, target.resolve(source.relativize(entry)));
+            }
+        }
+    }
+
+    @Test
+    void reconnectCopiesOfflineSnapshotOnceAndSupportsStandardRestore() throws Exception {
+        var local = request(true, true);
+        var api = new BackupController(backupService());
+        rename("已备份");
+        api.create();
+        var offline = await(api);
+        assertEquals("missing", offline.mirror().status());
+        assertEquals(1, offline.items().size());
+        String id = offline.items().getFirst().id();
+        Path original = temp.resolve("backups").resolve(id);
+
+        Path volume = Files.createDirectory(disks.resolve("外接盘"));
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, true));
+        api.mirror(local);
+        Path copy = synced(api, volume).resolve(id);
+        assertEquals(List.of(id), api.state().mirror().ids());
+        for (String name : List.of("house.db", "manifest.properties", "summary.txt")) {
+            assertEquals(-1, Files.mismatch(original.resolve(name), copy.resolve(name)), name);
+        }
+        for (Path photo : List.of(full, thumb)) {
+            Path target = copy.resolve("photos").resolve(photo.getFileName());
+            assertFalse(Files.isSameFile(photo, target));
+            assertEquals(-1, Files.mismatch(photo, target));
+        }
+
+        // 只改文件时间，不破坏清单。重复扫描应复用完整快照。
+        Path database = copy.resolve("house.db");
+        Files.setLastModifiedTime(database, FileTime.fromMillis(1_600_000_000_000L));
+        var stamp = Files.getLastModifiedTime(database);
+        api.mirror(local);
+        synced(api, volume);
+        assertEquals(stamp, Files.getLastModifiedTime(database));
+
+        // 模拟本机快照丢失，将异盘快照拷回备份目录，经过真实的校验和重启恢复流程。
+        Files.move(original, temp.resolve("原快照"));
+        copySnapshot(copy, original);
+        rename("恢复前");
+        Files.writeString(full, "changed");
+        Files.delete(thumb);
+        api.restore(id, local);
+        assertEquals(id, await(api).pending());
+        db = new Db(temp.toString());
+        assertTrue(db.restoreResult.startsWith("已恢复"), db.restoreResult);
+        assertEquals("已备份", name());
+        assertEquals("full", Files.readString(full));
+        assertEquals("thumb", Files.readString(thumb));
+    }
+
+    @Test
+    void restoresFromOnlyAnExternalSnapshotOnFreshServer(@TempDir Path newHome) throws Exception {
+        addLeaseWithPayment();
+        var originalAdmin = new AccountModels.Form("原管理员", "13900000001", true, true, "123456", null);
+        new AccountService(db).create(originalAdmin, false);
+        Files.writeString(Files.createDirectory(temp.resolve("license")).resolve("installation.id"), "old-device");
+        Path volume = Files.createDirectory(disks.resolve("灾备盘"));
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, true));
+        var source = new BackupController(backupService());
+        source.create();
+        Path root = synced(source, volume);
+        String id = source.state().mirror().ids().getFirst();
+
+        // 新机只有临时管理员与本机授权。恢复唯一输入是从异盘拷回的完整快照目录。
+        db = new Db(newHome.toString());
+        TestServices.houses(db);
+        var accounts = new AccountService(db);
+        var ticket = accounts.create(new AccountModels.Form("临时管理员", "13900000002", true, true, "654321", null), true);
+        var local = request(true, true);
+        local.setAttribute(Actor.class.getName(), accounts.resolve(ticket));
+        Path identity = Files.createDirectory(newHome.resolve("license")).resolve("installation.id");
+        Files.writeString(identity, "new-device");
+        mounted = List.of();
+        var destination = new BackupController(backupService());
+        assertTrue(destination.state().items().isEmpty());
+        copySnapshot(root.resolve(id), newHome.resolve("backups").resolve(id));
+        assertEquals(id, destination.state().items().getFirst().id());
+        destination.restore(id, local);
+        assertEquals(id, await(destination).pending());
+        assertEquals("临时管理员", name());
+
+        db = new Db(newHome.toString());
+        assertTrue(db.restoreResult.startsWith("已恢复"), db.restoreResult);
+        assertEquals("new-device", Files.readString(identity));
+        var restored = new AccountService(db);
+        var login = restored.authenticate(originalAdmin.phone(), originalAdmin.password());
+        var actor = restored.resolve(login);
+        assertEquals(originalAdmin.name(), actor.name());
+        assertTrue(actor.admin());
+        assertFalse(restored.users().stream().anyMatch(user -> user.phone().equals("13900000002")));
+        request(true, true).setAttribute(Actor.class.getName(), actor);
+        var houses = TestServices.houses(db);
+        var house = houses.get(1);
+        assertEquals("备份测试小区", house.form().community());
+        assertEquals(1, house.photos().size());
+        assertEquals("full", Files.readString(newHome.resolve("photos").resolve(full.getFileName())));
+        assertEquals("thumb", Files.readString(newHome.resolve("photos").resolve(thumb.getFileName())));
+        var lease = new LeaseQueries(houses.transactions()).detail(1);
+        assertEquals(12345, lease.lease().received());
+        assertEquals(1, lease.payments().size());
+        var state = new BackupController(backupService()).state();
+        assertEquals("", state.pending());
+        assertEquals(
+                1,
+                state.items().stream()
+                        .filter(item -> item.kind().equals("safety"))
+                        .count());
+    }
+
+    @Test
+    void damagedPhotoStaysUnverifiedAcrossDailyRetriesAndRestartUntilRepaired() throws Exception {
+        Path volume = Files.createDirectory(disks.resolve("复检盘"));
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, true));
+        var service = backupService();
+        var api = new BackupController(service);
+        service.daily();
+        Path root = synced(api, volume);
+        var previous = api.state().mirror();
+        String id = previous.ids().getFirst();
+        Path mirrored = root.resolve(id).resolve("photos").resolve(full.getFileName());
+        Files.writeString(mirrored, "oops");
+        api.mirror(request(true, true));
+        var result = await(api).mirror();
+        assertEquals("error", result.status());
+        assertEquals(previous.lastSuccess(), result.lastSuccess());
+        assertFalse(result.ids().contains(id));
+
+        // 定时任务没有生成新快照时也必须复核已知损坏项，重启后沿用本机持久化状态。
+        service.daily();
+        assertEquals("error", await(api).mirror().status());
+        var restarted = backupService();
+        var afterRestart = new BackupController(restarted);
+        restarted.daily();
+        var retry = await(afterRestart);
+        assertEquals("error", retry.mirror().status());
+        assertFalse(retry.mirror().ids().contains(id));
+        assertEquals("oops", Files.readString(mirrored));
+        Path local = temp.resolve("backups").resolve(id).resolve("photos").resolve(full.getFileName());
+        assertEquals("full", Files.readString(local));
+
+        Files.writeString(mirrored, Files.readString(local));
+        restarted.daily();
+        synced(afterRestart, volume);
+        assertTrue(afterRestart.state().mirror().ids().contains(id));
+    }
+
+    @Test
+    void blockedDiskProbeDoesNotDelayLocalManualOrAutomaticBackups() throws Exception {
+        Path volume = Files.createDirectory(disks.resolve("慢盘"));
+        var probing = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        BackupDisks slowProbe = dir -> {
+            probing.countDown();
+            try {
+                if (!release.await(20, TimeUnit.SECONDS)) throw new IOException("模拟探测等待超时");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("模拟探测被中断", interrupted);
+            }
+            return List.of(new Volume(volume, volumeId, FREE_BYTES, true));
+        };
+        var service = new BackupService(db, new BackupMirror(db, slowProbe));
+        var api = new BackupController(service);
+        api.mirror(request(true, true));
+        try {
+            assertTrue(probing.await(5, TimeUnit.SECONDS));
+            api.create();
+            var manual = await(api, false);
+            assertEquals("checking", manual.mirror().status());
+            assertEquals("manual", manual.items().getFirst().kind());
+            service.daily();
+            var automatic = await(api, false);
+            assertEquals("checking", automatic.mirror().status());
+            assertEquals(2, automatic.items().size());
+        } finally {
+            release.countDown();
+        }
+        Path root = synced(api, volume);
+        assertEquals(2, api.state().mirror().ids().size());
+        for (var item : backups.list()) {
+            assertTrue(Files.isRegularFile(root.resolve(item.id()).resolve("house.db")));
+        }
+    }
+
+    @Test
+    void picksAnInternalDiskWithEnoughRoomAndNeverReplacesAnUnrelatedFile() throws Exception {
+        Path usb = Files.createDirectory(disks.resolve("外接"));
+        Path small = Files.createDirectory(disks.resolve("小盘"));
+        Path conflict = Files.createDirectory(disks.resolve("占用"));
+        Path fixed = Files.createDirectory(disks.resolve("可用"));
+        Path existing = Files.writeString(conflict.resolve("栖居备份"), "其他文件");
+        mounted = List.of(
+                new Volume(usb, UUID.randomUUID().toString(), FREE_BYTES, true),
+                new Volume(small, UUID.randomUUID().toString(), 1, false),
+                new Volume(conflict, UUID.randomUUID().toString(), FREE_BYTES, false),
+                new Volume(fixed, volumeId, FREE_BYTES - 1, false));
+        var api = new BackupController(backupService());
+        api.create();
+        synced(api, fixed);
+        assertEquals("其他文件", Files.readString(existing));
+        assertFalse(Files.exists(usb.resolve("栖居备份")));
+        assertFalse(Files.exists(small.resolve("栖居备份")));
+    }
+
+    @Test
+    void failedFirstTransferLeavesNoPublishedBackupAndRecoversInSameDirectory() throws Exception {
+        Path volume = Files.createDirectory(disks.resolve("校验失败"));
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, false));
+        var source = manual();
+        Path photo =
+                temp.resolve("backups").resolve(source.id()).resolve("photos").resolve(full.getFileName());
+        Files.writeString(photo, "损坏");
+        var api = new BackupController(backupService());
+        var admin = request(true, true);
+        api.mirror(admin);
+        var failure = await(api).mirror();
+        assertEquals("error", failure.status());
+        assertEquals(0, failure.lastSuccess());
+        Path folder = Path.of(failure.path());
+        try (var children = Files.list(folder)) {
+            assertEquals(0, children.count());
+        }
+        Files.writeString(photo, "full");
+        api.mirror(admin);
+        assertEquals(folder, synced(api, volume));
+        assertEquals(List.of(source.id()), api.state().mirror().ids());
+    }
+
+    @Test
+    void remembersVolumeAcrossRestartAndNeverWritesToReplacementAtOldPath() throws Exception {
+        Path first = Files.createDirectory(disks.resolve("原盘符"));
+        mounted = List.of(new Volume(first, volumeId, FREE_BYTES, true));
+        var api = new BackupController(backupService());
+        api.create();
+        Path root = synced(api, first);
+        Path relative = first.toRealPath().relativize(root);
+        String originalId = backups.list().getFirst().id();
+
+        Path moved = Files.move(first, disks.resolve("新盘符"));
+        Files.createDirectory(first);
+        var replacement = new Volume(first, UUID.randomUUID().toString(), FREE_BYTES, true);
+        mounted = List.of(replacement);
+        var restarted = new BackupController(backupService());
+        restarted.create();
+        var missing = await(restarted);
+        assertEquals("missing", missing.mirror().status());
+        assertEquals(2, missing.items().size());
+
+        mounted = List.of(replacement, new Volume(moved, volumeId, FREE_BYTES, true));
+        restarted.mirror(request(true, true));
+        Path destination = synced(restarted, moved);
+        assertTrue(Files.isSameFile(moved.resolve(relative), destination));
+        assertTrue(Files.exists(destination.resolve(originalId).resolve("house.db")));
+        assertEquals(2, restarted.state().mirror().ids().size());
+        try (var contents = Files.list(first)) {
+            assertEquals(0, contents.count());
+        }
+    }
+
+    @Test
+    void insufficientSpacePreservesLocalBackupAndRetriesWhenSpaceReturns() throws Exception {
+        Path volume = Files.createDirectory(disks.resolve("空间不足"));
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, false));
+        var service = backupService();
+        var api = new BackupController(service);
+        api.create();
+        Path root = synced(api, volume);
+        String firstId = backups.list().getFirst().id();
+
+        mounted = List.of(new Volume(volume, volumeId, 1, false));
+        service.daily();
+        var failed = await(api);
+        assertEquals("error", failed.mirror().status());
+        assertEquals(2, failed.items().size());
+        String autoId = failed.items().stream()
+                .filter(item -> item.kind().equals("auto"))
+                .findFirst()
+                .orElseThrow()
+                .id();
+        assertTrue(Files.isRegularFile(root.resolve(firstId).resolve("house.db")));
+        assertTrue(Files.notExists(root.resolve(autoId)));
+
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, false));
+        api.mirror(request(true, true));
+        synced(api, volume);
+        assertEquals(Set.of(firstId, autoId), Set.copyOf(api.state().mirror().ids()));
+        assertTrue(Files.isRegularFile(root.resolve(autoId).resolve("house.db")));
+    }
+
+    @Test
+    void dailyMirrorRetainsSevenAutomaticSnapshotsAndKeepsManualBackup() throws Exception {
+        Path volume = Files.createDirectory(disks.resolve("备份盘"));
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, false));
+        var service = backupService();
+        var api = new BackupController(service);
+        var manualBackup = manual();
+        long now = System.currentTimeMillis();
+        for (int days = 7; days > 0; days--) {
+            backups.daily(now - Duration.ofDays(days).toMillis());
+        }
+        String oldest = backups.list().getLast().id();
+        api.mirror(request(true, true));
+        Path root = synced(api, volume);
+        assertTrue(Files.exists(root.resolve(oldest)));
+
+        service.daily();
+        synced(api, volume);
+        var local = backups.list();
+        assertEquals(
+                7, local.stream().filter(item -> item.kind().equals("auto")).count());
+        assertTrue(local.contains(manualBackup));
+        var expected = local.stream().map(BackupFiles.Item::id).collect(Collectors.toSet());
+        assertEquals(expected, Set.copyOf(api.state().mirror().ids()));
+        assertTrue(Files.notExists(root.resolve(oldest)));
+        for (String id : expected) {
+            assertTrue(Files.isRegularFile(root.resolve(id).resolve("house.db")));
+        }
     }
 }

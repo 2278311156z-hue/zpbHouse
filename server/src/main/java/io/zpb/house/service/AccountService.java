@@ -2,6 +2,7 @@ package io.zpb.house.service;
 
 import io.zpb.house.dao.AccountRepository;
 import io.zpb.house.dao.Db;
+import io.zpb.house.dao.HouseRepository;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.AccountModels.Form;
 import io.zpb.house.model.AccountModels.Person;
@@ -119,6 +120,6 @@ public final class AccountService {
         if (recipient == id || !AccountRepository.enabled(connection, recipient)) {
             throw new ApiError(400, "请选择其他在职员工接手待办");
         }
-        HouseService.reassign(connection, id, recipient);
+        HouseRepository.reassign(connection, id, recipient);
     }
 }

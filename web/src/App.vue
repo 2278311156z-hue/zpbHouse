@@ -72,8 +72,12 @@ const visibleTabs = computed(() =>
     return item.key !== 'users' || currentUser.value?.admin
   }),
 )
+// 试点版本只控制本机的升级提示，公开下载和管理员面板始终展示全员版本。
+const deviceBuild = ref(0)
 const available = computed(() =>
-  Boolean(desktop.qijuClientBuild && session.clientBuild > desktop.qijuClientBuild),
+  Boolean(
+    desktop.qijuClientBuild && Math.max(session.clientBuild, deviceBuild.value) > desktop.qijuClientBuild,
+  ),
 )
 function checkClient() {
   if (!desktop.chrome?.webview || !desktop.qijuClientBuild) return
@@ -112,8 +116,7 @@ function onDesktopMessage(event: Event) {
     return
   }
   if (msg?.kind !== 'house:policy' || !Number.isSafeInteger(msg.clientBuild)) return
-  session.clientBuild = msg.clientBuild
-  session.clientForce = msg.clientForce === true
+  deviceBuild.value = msg.clientBuild
 }
 let generation = 0
 async function start() {
@@ -373,7 +376,7 @@ onBeforeUnmount(() => {
             <button v-if="currentUser.admin && active" @click="backups = true">
               <DatabaseBackup />备份与恢复
             </button>
-            <button v-if="desktop.qijuClientBuild && session.clientBuild" @click="checkClient">
+            <button v-if="desktop.qijuClientBuild && (session.clientBuild || available)" @click="checkClient">
               <ArrowUpCircle />{{ available ? '更新客户端' : '检查客户端更新'
               }}<b v-if="available" class="update-tag">新版</b>
             </button>

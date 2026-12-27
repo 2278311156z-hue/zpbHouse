@@ -8,11 +8,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.zpb.house.controller.ApiErrors;
 import io.zpb.house.controller.LeaseController;
 import io.zpb.house.dao.Db;
+import io.zpb.house.dao.LeaseRepository;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.facade.LeaseFacade;
 import io.zpb.house.model.Actor;
 import io.zpb.house.model.HouseForm;
 import io.zpb.house.model.LeaseModels;
+import io.zpb.house.model.dto.LeaseRequests;
 import io.zpb.house.service.HouseHistory;
 import io.zpb.house.service.HouseService;
 import io.zpb.house.service.LeaseCommandService;
@@ -20,6 +22,7 @@ import io.zpb.house.service.LeaseQueries;
 import io.zpb.house.service.LeaseService;
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,7 +58,9 @@ final class LeaseTest {
     }
 
     private static LeaseController controller(HouseService houses) {
-        return new LeaseController(new LeaseFacade(houses, new LeaseCommandService()), new LeaseQueries(houses));
+        return new LeaseController(
+                new LeaseFacade(houses.transactions(), houses.records(), new LeaseCommandService()),
+                new LeaseQueries(houses.transactions()));
     }
 
     @BeforeEach
@@ -75,7 +80,7 @@ final class LeaseTest {
                         0);
             }
         }
-        store = new HouseService(db);
+        store = TestServices.houses(db);
         api = controller(store);
         store.save(
                 null,
@@ -92,8 +97,8 @@ final class LeaseTest {
         RequestContextHolder.resetRequestAttributes();
     }
 
-    LeaseModels.Sign sign(LocalDate start, LocalDate end) throws Exception {
-        return new LeaseModels.Sign(
+    LeaseRequests.Sign sign(LocalDate start, LocalDate end) throws Exception {
+        return new LeaseRequests.Sign(
                 1,
                 store.get(1).version(),
                 "林女士",
@@ -106,12 +111,12 @@ final class LeaseTest {
                 "");
     }
 
-    LeaseModels.Receipt money(long version, String type, String amount) {
-        return new LeaseModels.Receipt(version, type, new BigDecimal(amount), today().toString(), "");
+    LeaseRequests.Receipt money(long version, String type, String amount) {
+        return new LeaseRequests.Receipt(version, type, new BigDecimal(amount), today().toString(), "");
     }
 
-    LeaseModels.Edit edit(long version, LocalDate start, LocalDate end, String rent, String deposit, int cycle) {
-        return new LeaseModels.Edit(
+    LeaseRequests.Edit edit(long version, LocalDate start, LocalDate end, String rent, String deposit, int cycle) {
+        return new LeaseRequests.Edit(
                 version,
                 " 何先生 ",
                 "18000000002",
@@ -160,11 +165,11 @@ final class LeaseTest {
         assertThrows(ApiError.class, () -> store.toggleDeleted(1, false));
         api.sign(sign(day.plusDays(6), day.plusDays(12)));
         assertEquals(2, api.page("测试", "即将到期", 1, 10).items().size());
-        api.checkout(1, new LeaseModels.Checkout(1, day.toString(), ""));
+        api.checkout(1, new LeaseRequests.Checkout(1, day.toString(), ""));
         assertEquals("待入住", store.get(1).form().status());
         assertEquals(
                 0,
-                api.checkout(2, new LeaseModels.Checkout(1, day.toString(), "取消"))
+                api.checkout(2, new LeaseRequests.Checkout(1, day.toString(), "取消"))
                         .lease()
                         .balance()
                         .total());
@@ -174,7 +179,7 @@ final class LeaseTest {
         try (var c = db.open()) {
             FixtureSql.update(c, "UPDATE leases SET start_date=? WHERE id=3", day.toString());
         }
-        assertEquals("在租", new HouseService(db).get(1).form().status());
+        assertEquals("在租", TestServices.houses(db).get(1).form().status());
     }
 
     @Test
@@ -191,14 +196,14 @@ final class LeaseTest {
         assertEquals(0, api.page("", "已欠租", 1, 10).items().size());
         assertEquals(
                 403,
-                assertThrows(ApiError.class, () -> api.cancel(1, 3, new LeaseModels.VoidInput(4, "作废")))
+                assertThrows(ApiError.class, () -> api.cancel(1, 3, new LeaseRequests.VoidInput(4, "作废")))
                         .http());
         as(1);
-        var reversed = api.cancel(1, 3, new LeaseModels.VoidInput(4, "测试"));
+        var reversed = api.cancel(1, 3, new LeaseRequests.VoidInput(4, "测试"));
         assertEquals(200001, reversed.lease().balance().overdue());
         assertEquals("U1", reversed.payments().getFirst().voidedBy());
         as(2);
-        var ended = api.checkout(1, new LeaseModels.Checkout(5, day.toString(), "提前退租"));
+        var ended = api.checkout(1, new LeaseRequests.Checkout(5, day.toString(), "提前退租"));
         assertEquals("待结算", ended.lease().state());
         assertThrows(ApiError.class, () -> store.toggleDeleted(1, false));
         api.receive(1, money(6, "退押金", "500"));
@@ -207,7 +212,7 @@ final class LeaseTest {
                 api.receive(1, money(7, "退租金", BigDecimal.valueOf(credit, 2).toPlainString()));
         assertEquals("已结束", settled.lease().state());
         as(1);
-        assertThrows(ApiError.class, () -> api.cancel(1, 1, new LeaseModels.VoidInput(8, "已退")));
+        assertThrows(ApiError.class, () -> api.cancel(1, 1, new LeaseRequests.VoidInput(8, "已退")));
         assertEquals(8, api.detail(1).lease().version());
         store.toggleDeleted(1, false);
         assertEquals("已结束", api.detail(1).lease().state());
@@ -274,12 +279,15 @@ final class LeaseTest {
         assertEquals(after, api.detail(1));
         assertEquals(
                 "何先生", api.page("18000000002", "全部租约", 1, 10).items().getFirst().tenant());
-        var history = new HouseHistory(store).history(1, 0).items().getFirst();
+        var history =
+                new HouseHistory(store.transactions()).history(1, 0).items().getFirst();
         assertEquals("U2", history.actor());
         assertTrue(history.event().contains("修改租约 #1"));
         assertTrue(history.event().contains("3000.01 → 1200.01"));
         assertEquals(after, api.edit(1, edit(4, day, end, "1200.01", "600", 3)));
-        assertEquals(history, new HouseHistory(store).history(1, 0).items().getFirst());
+        assertEquals(
+                history,
+                new HouseHistory(store.transactions()).history(1, 0).items().getFirst());
         assertEquals(
                 409,
                 assertThrows(ApiError.class, () -> api.edit(1, edit(3, day, end, "1200.01", "600", 3)))
@@ -294,7 +302,7 @@ final class LeaseTest {
     void editExcludesSelfButChecksOccupiedDatesAndSynchronizesHouse() throws Exception {
         LocalDate day = today(), end = day.plusDays(9);
         api.sign(sign(day.minusDays(10), day.plusDays(7)));
-        api.checkout(1, new LeaseModels.Checkout(1, day.minusDays(1).toString(), ""));
+        api.checkout(1, new LeaseRequests.Checkout(1, day.minusDays(1).toString(), ""));
         api.sign(sign(day, end));
         api.sign(sign(end.plusDays(1), end.plusDays(5)));
         assertEquals(
@@ -316,7 +324,7 @@ final class LeaseTest {
         LocalDate day = today(), end = day.plusMonths(3);
         api.sign(sign(day, end));
         api.receive(1, money(1, "租金", "3000"));
-        var closed = api.checkout(1, new LeaseModels.Checkout(2, day.toString(), ""));
+        var closed = api.checkout(1, new LeaseRequests.Checkout(2, day.toString(), ""));
         assertTrue(closed.lease().refund() > 0);
         var house = store.get(1);
         var data = (tools.jackson.databind.node.ObjectNode) mapper.valueToTree(house.form());
@@ -378,15 +386,15 @@ final class LeaseTest {
                                 ApiError.class,
                                 () -> api.edit(2, edit(1, day.minusDays(3), day.minusDays(1), "2500", "0", 3)))
                         .http());
-        assertThrows(ApiError.class, () -> api.checkout(1, new LeaseModels.Checkout(4, day.toString(), "")));
-        api.checkout(2, new LeaseModels.Checkout(1, day.toString(), "取消续租"));
+        assertThrows(ApiError.class, () -> api.checkout(1, new LeaseRequests.Checkout(4, day.toString(), "")));
+        api.checkout(2, new LeaseRequests.Checkout(1, day.toString(), "取消续租"));
         assertTrue(api.detail(1).lease().expiring());
         assertEquals(0, api.detail(1).lease().renewalId());
         assertThrows(ApiError.class, () -> api.renew(2, edit(2, end.plusYears(2), end.plusYears(3), "2500", "0", 1)));
         api.renew(1, edit(5, end.plusDays(1), end.plusYears(1), "2500", "0", 3));
         assertEquals(3, api.detail(1).lease().renewalId());
         assertEquals(3, api.page("", "全部租约", 1, 10).items().size());
-        assertEquals(1, controller(new HouseService(db)).detail(3).lease().previousId());
+        assertEquals(1, controller(TestServices.houses(db)).detail(3).lease().previousId());
     }
 
     @Test
@@ -439,7 +447,7 @@ final class LeaseTest {
         assertEquals(3, refund.payments().size());
         assertEquals("在租", store.get(1).form().status());
         assertTrue(api.detail(2).payments().isEmpty());
-        api.checkout(2, new LeaseModels.Checkout(1, day.toString(), ""));
+        api.checkout(2, new LeaseRequests.Checkout(1, day.toString(), ""));
         assertEquals("空置", store.get(1).form().status());
     }
 
@@ -454,7 +462,7 @@ final class LeaseTest {
                         .http());
         api.renew(1, edit(1, day.plusDays(1), day.plusDays(10), "2000", "0", 1));
         assertEquals("待入住", store.get(1).form().status());
-        api.checkout(3, new LeaseModels.Checkout(1, day.toString(), ""));
+        api.checkout(3, new LeaseRequests.Checkout(1, day.toString(), ""));
         assertTrue(api.detail(1).lease().finished());
         assertEquals("待入住", store.get(1).form().status());
         assertEquals(0, api.detail(1).lease().renewalId());
@@ -497,5 +505,110 @@ final class LeaseTest {
                 .andExpect(jsonPath("$.lease.previousId").value(1))
                 .andExpect(jsonPath("$.lease.rent").value(125050))
                 .andExpect(jsonPath("$.payments.length()").value(0));
+    }
+
+    private void assertLeaseFilters(long... ids) throws Exception {
+        var details = new ArrayList<LeaseModels.Lease>();
+        for (long id : ids) details.add(api.detail(id).lease());
+        for (String tab : List.of("全部租约", "待收款", "已欠租", "即将到期", "待退租", "待结算", "已结束")) {
+            var expected = details.stream()
+                    .filter(lease -> switch (tab) {
+                        case "全部租约" -> true;
+                        case "待收款" -> lease.balance().due() > 0 || lease.depositDue() > 0;
+                        case "已欠租" -> lease.balance().overdue() > 0;
+                        case "即将到期" -> lease.expiring();
+                        default -> tab.equals(lease.state());
+                    })
+                    .map(LeaseModels.Lease::id)
+                    .sorted()
+                    .toList();
+            var page = api.page("", tab, 1, 50);
+            assertEquals(expected.size(), page.counts().get(tab), tab);
+            assertEquals(
+                    expected,
+                    page.items().stream().map(LeaseModels.Lease::id).sorted().toList(),
+                    tab);
+            assertTrue(page.revision().contains("-" + page.today() + "-"));
+        }
+        try (var c = db.open()) {
+            assertTrue(LeaseRepository.missing(c, 0).isEmpty(), "所有相关租约的余额索引必须同步更新");
+        }
+    }
+
+    @Test
+    void pageTabsMatchLedgersThroughRenewalCancellationAndPartialReceipts() throws Exception {
+        var day = today();
+        var end = day.plusDays(6);
+        api.sign(sign(day.minusDays(1), end));
+        assertLeaseFilters(1);
+        api.receive(1, money(1, "租金", "1"));
+        api.receive(1, money(2, "押金", "20"));
+        assertLeaseFilters(1);
+        api.renew(1, edit(3, end.plusDays(1), end.plusYears(1), "2000", "0", 1));
+        assertLeaseFilters(1, 2);
+        api.checkout(2, new LeaseRequests.Checkout(1, day.toString(), "取消"));
+        assertLeaseFilters(1, 2);
+        as(1);
+        api.cancel(1, 1, new LeaseRequests.VoidInput(5, "撤销收款"));
+        api.checkout(1, new LeaseRequests.Checkout(6, day.toString(), "退租"));
+        assertLeaseFilters(1, 2);
+    }
+
+    @Test
+    void indexFailureRollsBackReceiptHistoryAndRevision() throws Exception {
+        api.sign(sign(today(), today().plusMonths(1)));
+        var before = api.detail(1);
+        var list = api.page("", "全部租约", 1, 10);
+        try (var c = db.open()) {
+            FixtureSql.update(
+                    c,
+                    """
+                CREATE TRIGGER fail_balance BEFORE INSERT ON lease_balance_index
+                    BEGIN SELECT RAISE(ABORT, 'index write failed'); END
+                """);
+        }
+        assertThrows(SQLException.class, () -> api.receive(1, money(1, "租金", "1")));
+        assertEquals(before, api.detail(1));
+        assertEquals(list, api.page("", "全部租约", 1, 10));
+    }
+
+    @Test
+    void pagingAcrossHistoricalContractsPreservesTotalsAndFilters() throws Exception {
+        // 同一模拟房源批量写入已退租历史，单独覆盖升级前没有检索索引的场景。
+        int count = 3000;
+        try (var c = db.open()) {
+            FixtureSql.update(
+                    c,
+                    """
+                    WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<?)
+                    INSERT INTO leases(house_id, tenant, phone, start_date, end_date, rent, deposit, cycle, notes,
+                                       creator_id, created_at, checked_out, closed_by, closed_at)
+                    SELECT 1, '历史租客'||i, '10001','2020-01-31','2021-01-30',10000,0,1,'',
+                           1,i,'2021-01-30',1,1 FROM ids
+                    """,
+                    count);
+        }
+        api = controller(TestServices.houses(db));
+        var first = api.page("", "全部租约", 1, 10);
+        assertEquals(count, first.counts().get("待结算"));
+        assertEquals(count, first.counts().get("已欠租"));
+        assertEquals(0, first.counts().get("已结束"));
+        assertEquals(count, first.items().getFirst().id());
+        var last = api.page("", "待结算", 9999, 10);
+        assertEquals(count / 10, last.page());
+        assertEquals(1L, last.items().getLast().id());
+        assertEquals(1, api.page("历史租客3000", "全部租约", 1, 10).items().size());
+        assertTrue(api.page("", "已结束", 1, 10).items().isEmpty());
+        if (Boolean.getBoolean("measureLeasePages")) {
+            var times = new ArrayList<Long>();
+            for (int i = 0; i < 13; i++) {
+                long start = System.nanoTime();
+                var page = api.page("", "全部租约", i + 1, 10);
+                assertEquals(10, page.items().size());
+                if (i >= 2) times.add(System.nanoTime() - start);
+            }
+            times.sort(Long::compare);
+            System.out.println("LEASE_PAGE_MEDIAN_MS=" + times.get(times.size() / 2) / 1000000.0);
+        }
     }
 }

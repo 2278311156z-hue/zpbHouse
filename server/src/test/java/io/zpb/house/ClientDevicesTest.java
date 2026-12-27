@@ -27,6 +27,28 @@ class ClientDevicesTest {
     }
 
     @Test
+    void oldDeviceHistoryRequiresNewHeartbeatBeforePilot(@TempDir Path root) throws Exception {
+        var path = root.resolve("devices.json");
+        Files.writeString(
+                path,
+                """
+                [{"id":"%s","name":"前台","ip":"%s","build":%d,
+                  "state":"idle","lastSeen":%d,"online":true,"legacy":false}]
+                """
+                        .formatted(ID, IP, BUILD, NOW));
+        var devices = new ClientDevices(path);
+        var existing = devices.list(NOW).getFirst();
+        assertFalse(existing.online());
+        assertFalse(existing.pilotCapable());
+        devices.accept(report(BUILD, "idle"), IP, NOW + 1, true);
+        devices.flush();
+        var restored = new ClientDevices(path);
+        assertTrue(restored.list(NOW + 2).getFirst().pilotCapable());
+        restored.accept(report(BUILD, "idle"), IP, NOW + 3);
+        assertFalse(restored.list(NOW + 4).getFirst().pilotCapable());
+    }
+
+    @Test
     void reportsUseServerTimeSurviveRestartAndRejectStaleShutdown(@TempDir Path root) {
         Path path = root.resolve("devices.json");
         var devices = new ClientDevices(path);

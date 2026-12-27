@@ -198,6 +198,50 @@ try{
   assert.equal(saved.lease.version,version+1)
   assert.equal(saved.lease.notes,results[0].ok()?'并发修改甲':'并发修改乙')
   assert.deepEqual(saved.payments,before.payments)
+  // 另一台电脑修改已结租约的联系人。编辑期间不打断草稿，关窗后自动核对版本。
+  const search = p.getByRole('searchbox',{name:'查询租约'})
+  const counters = { revisions: 0, lists: 0 }
+  p.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/houses/revision') counters.revisions++
+    if (url.pathname === '/api/leases' && request.method() === 'GET') counters.lists++
+  })
+  const regainFocus = () => p.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const manual = p.waitForResponse(r => r.url().startsWith(origin+'/api/leases?'))
+  await click('刷新租约')
+  const snapshotPage = await (await manual).json()
+  assert.ok(snapshotPage.revision)
+  await click('新增租约')
+  await fill('租客姓名','未提交的草稿')
+  const remoteEdit = async (current, name) => {
+    const result = await p.request.put(endpoint, {
+      headers:{'X-CSRF-TOKEN':csrf},
+      data:{version:current.version,tenant:name,phone,start:from,end:to,rent:rent/100,deposit:deposit/100,cycle,notes:current.notes},
+    })
+    assert.ok(result.ok())
+    return (await result.json()).lease
+  }
+  const revised = await remoteEdit(saved.lease,'测试租客复核')
+  const paused = {...counters}
+  await regainFocus()
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await delay(150)
+  assert.deepEqual(counters,paused)
+  assert.equal(await p.getByLabel('租客姓名',{exact:true}).inputValue(),'未提交的草稿')
+  await click('取消')
+  await click('放弃修改')
+  await text('测试租客复核')
+  await remoteEdit(revised,'测试租客已确认')
+  await regainFocus()
+  await text('测试租客已确认')
+  assert.equal(await search.inputValue(),'测试租客')
+  const stable = counters.lists
+  const checked = p.waitForResponse(r => r.url() === origin+'/api/houses/revision')
+  await regainFocus()
+  await checked
+  await delay(150)
+  assert.equal(counters.lists,stable)
+  console.log('租约编辑暂停轮询、关窗与切回同步、保留筛选和未变化时跳过列表查询验证通过')
   assert.deepEqual(errors,[])
   console.log('租约编辑、续租建档、原约跳转、取消续租、账单重算、流水保留、收退、作废、退租结算与固定列表验证通过',work)
 }catch(e){

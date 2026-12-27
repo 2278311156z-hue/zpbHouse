@@ -68,9 +68,9 @@ async function session(client){
   return (await client.get('session')).json()
 }
 async function post(client,path,body,status=200,csrf=true){
-  const headers={Origin:origin}
+  const headers={Origin:origin,...body.headers}
   if(csrf)headers['X-CSRF-TOKEN']=(await session(client)).csrf
-  const res=await client.post(path,{headers,...body})
+  const res=await client.post(path,{...body,headers})
   assert.equal(res.status(),status,path+' '+(await res.text()).slice(0,180))
   return res.json()
 }
@@ -156,6 +156,72 @@ async function publicDownloads(available){
   assert.match(archive.headers.get('content-disposition'),/attachment;.*HouseClient\.zip/)
   assert.ok(signed.equals(Buffer.from(await archive.arrayBuffer())))
 }
+async function exercisePilot(){
+  const marker={'X-Qiju-Pilot':'1'}
+  const candidates=['d','e','f'].map(letter=>({
+    id:letter.repeat(32),name:'PILOT-'+letter,build:10000000000000,state:'idle',
+  }))
+  const clients=await Promise.all(candidates.map(()=>request.newContext({baseURL:origin+'/api/'})))
+  const report=index=>post(clients[index],'client-release/heartbeat',{data:candidates[index],headers:marker})
+  const zip=async(client,headers=marker,url='/client/HouseClient.zip')=>(await client.get(url,{headers})).body()
+  const pilot=(client,buffer,targets,status=200)=>post(client,'client-release/pilot',{
+    multipart:{file:{name:'HouseClient.zip',mimeType:'application/zip',buffer},targets,force:'true'}
+  },status)
+  const change=(action,data,status=200)=>post(admin,'client-release/pilot/'+action,{data},status)
+  const initial=readFileSync(old)
+  const first=candidates[0].id
+  try{
+    for(const index of clients.keys())await report(index)
+    await pilot(staff,initial,first,403)
+    await pilot(admin,initial,'',400)
+    await pilot(admin,initial,pc.id,400)
+    await pilot(admin,initial,'9'.repeat(32),400)
+    await pilot(admin,readFileSync(work+'/changed.zip'),first,400)
+    const previous=await pilot(admin,initial,first)
+    await assertPolicy(0,false)
+    await publicDownloads(false)
+    assert.deepEqual(await report(0),{build:previous,force:true})
+    assert.deepEqual(await report(1),{build:0,force:false})
+    const firstPlan=(await inventory()).pilot
+    await change('promote',{revision:firstPlan.revision},400)
+    const global={build:previous,force:false}
+    assert.deepEqual(await change('promote',{revision:firstPlan.revision,force:false}),global)
+    const originalDownload=await zip(anonymous,{},'/client/download.zip')
+    assert.equal(await pilot(admin,signed,[first,candidates[1].id].join(',')),build)
+    await publish(admin,signed,409,true,true)
+    const plan=(await inventory()).pilot
+    assert.deepEqual(plan.targets,[first,candidates[1].id])
+    await change('cancel',{revision:firstPlan.revision},409)
+    await change('promote',{revision:firstPlan.revision,force:true},409)
+    async function verifyIsolation(){
+      await assertPolicy(previous,false)
+      assert.deepEqual((await inventory()).pilot,plan)
+      // 旧客户端即便报告的是试点设备 ID，也只取全员版本。
+      assert.deepEqual(await heartbeat(candidates[0]),global)
+      for(const index of [0,1]){
+        assert.deepEqual(await report(index),{build,force:true})
+        assert.ok((await zip(clients[index])).equals(signed))
+        assert.ok((await zip(clients[index],{})).equals(initial))
+        assert.ok((await zip(clients[index],marker,'/client/download.zip')).equals(originalDownload))
+      }
+      assert.deepEqual(await report(2),global)
+      assert.ok((await zip(clients[2])).equals(initial))
+      assert.ok((await zip(admin)).equals(initial))
+      assert.ok((await zip(anonymous)).equals(initial))
+    }
+    await verifyIsolation()
+    await stop()
+    await start()
+    await post(admin,'login',{data:{phone:'18000000001',password:'House2027'}})
+    await verifyIsolation()
+    assert.deepEqual(await change('cancel',{revision:plan.revision}),global)
+    assert.ok((await zip(clients[0])).equals(initial))
+    assert.deepEqual(await report(0),global)
+    console.log('PASS pilot promotion, explicit mode, cancellation, restart, legacy and same-IP device isolation')
+  }finally{
+    await Promise.all(clients.map(client=>client.dispose()))
+  }
+}
 async function exerciseClientUi(){
   const browser=await chromium.launch({channel:'msedge',headless:true})
   try{
@@ -212,6 +278,22 @@ async function exerciseClientUi(){
     await page.locator('.account').click()
     await page.getByLabel('选择客户端包').setInputFiles(file)
     const publication=page.getByRole('dialog',{name:'发布客户端'})
+    await publication.getByRole('radio',{name:'指定电脑试点'}).check()
+    const sendPilot=publication.getByRole('button',{name:'确认试点发布'})
+    assert.ok(await sendPilot.isDisabled())
+    await publication.getByRole('checkbox',{name:/PILOT-d/}).check()
+    await publication.getByRole('radio',{name:'强制更新',exact:true}).check()
+    await sendPilot.click()
+    await panel.getByRole('button',{name:'转为全员发布'}).click()
+    const promotion=page.getByRole('dialog',{name:'转为全员发布'})
+    assert.equal(await promotion.getByRole('checkbox').isChecked(),false)
+    await promotion.getByRole('button',{name:'取消'}).click()
+    await panel.getByRole('button',{name:'取消试点'}).click()
+    await page.getByRole('button',{name:'确认取消试点'}).click()
+    await panel.getByRole('button',{name:'发布新版'}).waitFor()
+    await closePanel()
+    await assertPolicy(previous,false)
+    await page.getByLabel('选择客户端包').setInputFiles(file)
     assert.ok(await publication.getByRole('radio',{name:'普通更新',exact:true}).isChecked())
     await publication.getByRole('radio',{name:'强制更新',exact:true}).check()
     await publication.getByText(/60\s*秒/).first().waitFor()
@@ -302,8 +384,7 @@ try{
   assert.ok(!existsSync(work+'/client-release/HouseClient.zip'))
   await publicDownloads(false)
   if(old){
-    const previous=await publish(admin,readFileSync(old),200)
-    await assertPolicy(previous,false)
+    await exercisePilot()
     await exerciseClientUi()
   }else{
     // A single-package CI run can still test a forced upload and the reversible mode setting.

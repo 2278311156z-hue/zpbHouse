@@ -1,58 +1,50 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { DatabaseBackup, HardDrive, RefreshCw, X } from '@lucide/vue'
-import { api, explain, session } from './api'
+import { session } from './api'
+import { useBackups } from './composables/useBackups'
 import { dateText } from './utils/format'
 import Modal from './Modal.vue'
 
-type Snapshot = { id: string; kind: 'auto' | 'manual' | 'safety'; createdAt: number; size: number }
-type State = { items: Snapshot[]; pending: string; busy: string; message: string; error: string }
 const labels = { auto: '自动', manual: '手动', safety: '恢复前' }
-const emit = defineEmits<{ close: [] }>()
-const state = ref<State>()
-const selected = ref<Snapshot>()
-const loading = ref(false)
-const error = ref('')
-const busy = computed(() => loading.value || !!state.value?.busy)
-const pending = computed(() => state.value?.items.find((item) => item.id === state.value?.pending))
-let timer = 0
-let closed = false
-
-function selectSnapshot(snapshot?: Snapshot) {
-  selected.value = snapshot
-  error.value = ''
+const mirrorLabels = {
+  disabled: '',
+  checking: '检测中',
+  missing: '未连接',
+  ready: '待备份',
+  copying: '复制中',
+  synced: '已同步',
+  error: '同步异常',
 }
+const emit = defineEmits<{ close: [] }>()
+const {
+  state,
+  selected,
+  busy,
+  loading,
+  pending,
+  error,
+  mirror,
+  mirroredIds,
+  mirrorError,
+  localAdmin,
+  canDetect,
+  selectSnapshot,
+  refresh,
+  detect,
+  restore,
+  create,
+  cancelRestore,
+} = useBackups()
 
 function size(bytes: number) {
   if (bytes < 1024 * 1024) return Math.ceil(bytes / 1024) + ' KB'
   if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + ' MB'
   return (bytes / 1024 ** 3).toFixed(2) + ' GB'
 }
-function time(item: Snapshot) {
-  const ms = item.createdAt
+
+function time(ms: number) {
   return dateText(ms) + ':' + new Date(ms).toISOString().slice(17, 19)
 }
-async function run(method = 'GET', suffix = '') {
-  if (loading.value || closed) return
-  loading.value = true
-  error.value = ''
-  clearTimeout(timer)
-  try {
-    state.value = await api<State>('backups' + suffix, method)
-    selected.value = undefined
-    if (!closed && state.value.busy) timer = window.setTimeout(() => run(), 800)
-  } catch (e) {
-    error.value = explain(e)
-    if (state.value) state.value.busy = ''
-  } finally {
-    loading.value = false
-  }
-}
-onMounted(() => run())
-onBeforeUnmount(() => {
-  closed = true
-  clearTimeout(timer)
-})
 </script>
 
 <template>
@@ -63,8 +55,8 @@ onBeforeUnmount(() => {
       <button class="icon" aria-label="关闭" @click="emit('close')"><X /></button>
     </div>
     <template v-if="selected">
-      <div class="info">
-        <h3>恢复到 {{ time(selected) }}？</h3>
+      <div class="info scroll">
+        <h3>恢复到 {{ time(selected.createdAt) }}？</h3>
         <p>所有账号和密码、房源、照片、租约与收款记录将回到备份时的状态。软件授权不变。</p>
         <p class="hint">
           请先通知同事保存并退出。校验通过后系统将暂停写入，重启服务时先备份当前数据，再恢复所选版本。
@@ -72,53 +64,82 @@ onBeforeUnmount(() => {
         <p v-if="error" role="alert" class="error">{{ error }}</p>
       </div>
       <div class="dialog-actions">
-        <button :disabled="busy" @click="selectSnapshot()">取消</button>
-        <button :disabled="busy" class="danger" @click="run('POST', '/' + selected.id + '/restore')">
-          确认恢复
-        </button>
+        <button :disabled="loading" @click="selectSnapshot()">取消</button>
+        <button :disabled="busy || !!state?.pending" class="danger" @click="restore">确认恢复</button>
       </div>
     </template>
     <template v-else>
-      <div class="info">
-        <div class="between">
-          <div>
-            <h3>每日自动备份</h3>
-            <p>自动保留最近 7 份，手动和恢复前的备份长期保留。</p>
+      <div class="scroll">
+        <div class="info">
+          <div class="between">
+            <div>
+              <h3>每日自动备份</h3>
+              <p>自动保留最近 7 份，手动和恢复前的备份长期保留。</p>
+            </div>
+            <button class="primary" :disabled="busy || !!state?.pending" @click="create">
+              <DatabaseBackup />立即备份
+            </button>
           </div>
-          <button class="primary" :disabled="busy || !!state?.pending" @click="run('POST')">
-            <DatabaseBackup />立即备份
-          </button>
+          <p v-if="state?.localPath">
+            本机目录 <code>{{ state.localPath }}</code>
+          </p>
+          <p v-else-if="!session.demo">可在服务端点击「备份目录」查看本机备份。</p>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <div v-if="state?.pending" class="hint">
+            <strong>待恢复{{ pending ? ' · ' + time(pending.createdAt) : '' }}</strong>
+            <p>当前只读。请在服务端点击「停止服务」，再点击「启动服务」，完成后重新登录。</p>
+            <button v-if="localAdmin" :disabled="busy" @click="cancelRestore">撤销恢复</button>
+          </div>
+          <p v-else-if="!error && state?.busy" role="status" class="hint">
+            正在{{ state.busy }}，可关闭此窗口。
+          </p>
+          <p v-else-if="!error && state?.error" role="alert" class="error">{{ state.error }}</p>
+          <p v-else-if="!error && state?.message" role="status" class="hint">{{ state.message }}</p>
+          <p v-if="!session.local">恢复操作请在服务器本机打开客户端完成。</p>
+          <section v-if="mirror" class="mirror" aria-label="自动异盘备份">
+            <div class="between">
+              <h3 class="row">
+                自动异盘备份
+                <span class="badge" :data-status="mirror.status" role="status">{{
+                  mirrorLabels[mirror.status]
+                }}</span>
+              </h3>
+              <button v-if="localAdmin" class="link" :disabled="!canDetect" @click="detect">重新检测</button>
+            </div>
+            <p v-if="mirrorError" role="alert" class="red">{{ mirrorError }}</p>
+            <p v-else-if="mirror.message" :class="{ red: mirror.status === 'error' }">{{ mirror.message }}</p>
+            <p v-else-if="mirror.status === 'missing'">未检测到独立硬盘，仅保留本机备份。</p>
+            <p v-if="mirror.path">
+              异盘目录 <code>{{ mirror.path }}</code>
+            </p>
+            <p>上次成功 {{ mirror.lastSuccess ? time(mirror.lastSuccess) : '暂无' }}</p>
+            <details>
+              <summary>如何选盘和恢复？</summary>
+              <p>系统自动选择独立硬盘，首次备份成功后绑定该盘。硬盘离线时继续本机备份，等待原盘重新接入。</p>
+              <p>从异盘恢复时，将整份备份文件夹复制回服务器的本机备份目录，刷新列表后点击「恢复」。</p>
+            </details>
+          </section>
         </div>
-        <p v-if="!session.demo">
-          备份位置在服务器的 <code>%USERPROFILE%\.zpb\house\backups</code>，可从服务端打开「备份目录」。
-        </p>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <div v-else-if="state?.pending" class="hint">
-          <strong>待恢复{{ pending ? ' · ' + time(pending) : '' }}</strong>
-          <p>当前只读。请在服务端点击「停止服务」，再点击「启动服务」，完成后重新登录。</p>
-          <button v-if="session.local" :disabled="busy" @click="run('DELETE', '/pending')">撤销恢复</button>
-        </div>
-        <p v-else-if="state?.busy" role="status" class="hint">正在{{ state.busy }}，可关闭此窗口。</p>
-        <p v-else-if="state?.error" role="alert" class="error">{{ state.error }}</p>
-        <p v-else-if="state?.message" role="status" class="hint">{{ state.message }}</p>
-        <p v-if="!session.local">恢复操作请在服务器本机打开客户端完成。</p>
-      </div>
-      <div class="scroll" v-if="state?.items.length">
-        <table>
+        <table v-if="state?.items.length">
           <thead>
             <tr>
               <th>备份时间</th>
               <th>类型</th>
               <th>大小</th>
-              <th v-if="session.local">操作</th>
+              <th v-if="mirror">异盘副本</th>
+              <th v-if="localAdmin">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="item in state.items" :key="item.id">
-              <td>{{ time(item) }}</td>
+              <td>{{ time(item.createdAt) }}</td>
               <td>{{ labels[item.kind] }}</td>
               <td>{{ size(item.size) }}</td>
-              <td v-if="session.local">
+              <td v-if="mirror">
+                <span v-if="mirroredIds.has(item.id)" class="success">已备份</span>
+                <span v-else>—</span>
+              </td>
+              <td v-if="localAdmin">
                 <button class="link" :disabled="busy || !!state.pending" @click="selectSnapshot(item)">
                   恢复
                 </button>
@@ -126,11 +147,11 @@ onBeforeUnmount(() => {
             </tr>
           </tbody>
         </table>
+        <p v-else-if="state && !busy" class="none">还没有备份，可点击「立即备份」。</p>
       </div>
-      <p v-else-if="state && !busy" class="none">还没有备份，可点击「立即备份」。</p>
       <div class="dialog-actions">
         <span class="row"><HardDrive />数据和备份独立保存，移除程序后仍保留</span>
-        <button :disabled="busy" @click="run()"><RefreshCw />刷新</button>
+        <button :disabled="loading" @click="refresh"><RefreshCw />刷新</button>
       </div>
     </template>
   </Modal>
@@ -140,13 +161,20 @@ onBeforeUnmount(() => {
 .backups {
   width: min(620px, 94vw);
 }
-.info code {
-  overflow-wrap: anywhere;
+.backups[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .info {
   display: grid;
-  gap: 12px;
-  padding: 20px 24px;
+  gap: 10px;
+  padding: 18px 24px;
+  overflow-wrap: anywhere;
+}
+.info code {
+  color: #435773;
+  font-size: 13px;
 }
 h3 {
   margin: 0 0 4px;
@@ -158,8 +186,33 @@ h3 {
   margin-top: 8px;
   height: 32px;
 }
+.mirror {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8faff;
+  font-size: 13px;
+}
+.badge[data-status='synced'] {
+  color: #07825f;
+  background: #e5f8f1;
+}
+.badge[data-status='checking'],
+.badge[data-status='copying'] {
+  color: var(--blue);
+  background: var(--light);
+}
+.badge[data-status='error'] {
+  color: var(--red);
+  background: #fff1f0;
+}
+summary {
+  margin-top: 4px;
+  color: var(--blue);
+  cursor: pointer;
+}
 .scroll {
-  max-height: 42vh;
+  min-height: 0;
   overscroll-behavior: contain;
 }
 td {

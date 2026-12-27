@@ -1,14 +1,14 @@
 package io.zpb.house.controller;
 
 import io.zpb.house.facade.LeaseFacade;
-import io.zpb.house.model.LeaseModels.Checkout;
-import io.zpb.house.model.LeaseModels.Detail;
-import io.zpb.house.model.LeaseModels.Edit;
-import io.zpb.house.model.LeaseModels.Page;
-import io.zpb.house.model.LeaseModels.Receipt;
-import io.zpb.house.model.LeaseModels.Settlement;
-import io.zpb.house.model.LeaseModels.Sign;
-import io.zpb.house.model.LeaseModels.VoidInput;
+import io.zpb.house.model.dto.LeaseRequests.Checkout;
+import io.zpb.house.model.dto.LeaseRequests.Edit;
+import io.zpb.house.model.dto.LeaseRequests.Receipt;
+import io.zpb.house.model.dto.LeaseRequests.Sign;
+import io.zpb.house.model.dto.LeaseRequests.VoidInput;
+import io.zpb.house.model.vo.LeaseViews.Detail;
+import io.zpb.house.model.vo.LeaseViews.Page;
+import io.zpb.house.model.vo.LeaseViews.Settlement;
 import io.zpb.house.service.LeaseQueries;
 import java.sql.SQLException;
 import org.springframework.web.bind.annotation.GetMapping;

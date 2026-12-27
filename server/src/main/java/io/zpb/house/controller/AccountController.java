@@ -4,8 +4,8 @@ import io.zpb.house.Application;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.AccountModels;
 import io.zpb.house.model.Actor;
-import io.zpb.house.network.HouseDiscovery;
 import io.zpb.house.network.Lan;
+import io.zpb.house.network.LanMonitor;
 import io.zpb.house.security.AccessGate;
 import io.zpb.house.security.LoginAttempts;
 import io.zpb.house.service.AccountService;
@@ -30,23 +30,17 @@ import org.springframework.web.bind.annotation.RestController;
 public final class AccountController {
     private static final Map<String, Boolean> OK = Map.of("ok", true);
     private final AccountService accounts;
-    private final Lan lan;
+    private final LanMonitor network;
     private final LicenseClient client;
-    private final HouseDiscovery discovery;
     private final ClientReleaseService release;
     private final LoginAttempts attempts = new LoginAttempts();
 
     public AccountController(
-            AccountService accounts,
-            Lan lan,
-            LicenseClient client,
-            HouseDiscovery discovery,
-            ClientReleaseService release) {
+            AccountService accounts, LanMonitor network, LicenseClient client, ClientReleaseService release) {
         this.release = release;
         this.accounts = accounts;
-        this.lan = lan;
+        this.network = network;
         this.client = client;
-        this.discovery = discovery;
     }
 
     public record Session(
@@ -71,6 +65,7 @@ public final class AccountController {
     public Session session(HttpServletRequest request) throws SQLException {
         Actor user = (Actor) request.getAttribute(Actor.class.getName());
         var policy = release.policy();
+        var connectivity = network.status();
         return new Session(
                 accounts.needsSetup(),
                 Lan.local(request.getRemoteAddr()),
@@ -78,10 +73,10 @@ public final class AccountController {
                 user,
                 AccessGate.csrf(request.getSession()),
                 client.current().status(),
-                lan.lanAvailable() ? lan.host() : null,
+                connectivity.host(),
                 "qiju-house",
-                discovery.instanceId(),
-                discovery.listening(),
+                connectivity.instanceId(),
+                connectivity.listening(),
                 policy.build(),
                 policy.force());
     }

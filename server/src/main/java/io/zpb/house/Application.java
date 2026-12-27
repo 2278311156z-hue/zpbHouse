@@ -1,7 +1,10 @@
 package io.zpb.house;
 
 import io.zpb.house.dao.Db;
-import io.zpb.house.network.Lan;
+import io.zpb.house.dao.WindowsBackupDisks;
+import io.zpb.house.network.HouseDiscovery;
+import io.zpb.house.network.LanMonitor;
+import io.zpb.house.service.BackupMirror;
 import io.zpb.license.LicenseClient;
 import io.zpb.license.LicenseClients;
 import io.zpb.license.LicenseKeys;
@@ -9,6 +12,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Map;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -60,9 +64,19 @@ public class Application {
         System.exit(0);
     }
 
+    /** 仅默认安装和便携数据目录自动启用。演示、隔离验证及临时数据目录不接触外部磁盘。 */
     @Bean
-    public Lan lan() {
-        return DEMO ? Lan.loopback() : Lan.detect();
+    public BackupMirror backupMirror(Db db) {
+        String common = System.getenv("ProgramData");
+        Path portable = Path.of(System.getProperty("user.home"), ".zpb", "house");
+        boolean installed = common != null && db.dir().equals(Path.of(common, "QijuHouse"));
+        boolean enabled = !DEMO && (installed || db.dir().equals(portable));
+        return new BackupMirror(db, enabled ? new WindowsBackupDisks() : null);
+    }
+
+    @Bean
+    public LanMonitor lanMonitor(HouseDiscovery discovery) {
+        return new LanMonitor(discovery, DEMO);
     }
 
     @Bean(destroyMethod = "close")

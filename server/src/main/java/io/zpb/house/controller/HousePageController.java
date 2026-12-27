@@ -1,5 +1,6 @@
 package io.zpb.house.controller;
 
+import io.zpb.house.model.vo.HouseViews;
 import io.zpb.house.service.HousePageService;
 import java.sql.SQLException;
 import java.util.Map;
@@ -18,17 +19,17 @@ public final class HousePageController {
     }
 
     @GetMapping("/revision")
-    public HousePageService.Revision currentRevision() throws SQLException {
+    public HouseViews.Revision currentRevision() throws SQLException {
         return pages.currentRevision();
     }
 
     @GetMapping("/options")
-    public HousePageService.Options options(@RequestParam(defaultValue = "false") boolean deleted) throws SQLException {
+    public HouseViews.Options options(@RequestParam(defaultValue = "false") boolean deleted) throws SQLException {
         return pages.options(deleted);
     }
 
     @GetMapping("/page")
-    public HousePageService.Page page(@RequestParam Map<String, String> params) throws SQLException {
+    public HouseViews.Page page(@RequestParam Map<String, String> params) throws SQLException {
         return pages.page(params);
     }
 }

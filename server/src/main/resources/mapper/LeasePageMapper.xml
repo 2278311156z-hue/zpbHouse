@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.LeasePageMapper">
+  <select id="missing" resultType="io.zpb.house.dao.entity.LeaseRow">
+    <include refid="io.zpb.house.dao.mapper.LeaseMapper.leaseProjection"/>
+    LEFT JOIN lease_balance_index b ON b.lease_id=l.id
+    WHERE l.id &gt; #{afterId} AND (b.lease_id IS NULL OR b.version != l.version)
+    ORDER BY l.id LIMIT 128
+  </select>
+  <insert id="index">
+    INSERT INTO lease_balance_index(lease_id,version,first_unpaid,missing_deposit,credit) VALUES
+    <foreach collection="rows" item="row" separator=",">
+      (#{row.id},#{row.version},#{row.firstUnpaid},#{row.missingDeposit},#{row.credit})
+    </foreach>
+    ON CONFLICT(lease_id) DO UPDATE SET version=excluded.version,first_unpaid=excluded.first_unpaid,
+      missing_deposit=excluded.missing_deposit,credit=excluded.credit
+  </insert>
+
+  <!-- 先抵最早的未付账单。跨日只需比较首个未付账期与今日，不在数据库中重复计算租金。 -->
+  <sql id="scope">
+    WITH candidates AS (
+      SELECT l.id, l.checked_out IS NOT NULL AS closed, l.end_date,
+             dst.renewal_id IS NOT NULL AS has_next,
+             l.checked_out IS NOT NULL OR (l.end_date &lt; #{filter.today}
+                AND <include refid="io.zpb.house.dao.mapper.LeaseMapper.renewed"/>) AS finished,
+             b.first_unpaid != '' AND b.first_unpaid &lt;= #{filter.today} AS rent_due,
+             b.first_unpaid != '' AND b.first_unpaid &lt; #{filter.today} AS overdue,
+             b.missing_deposit, b.credit
+      FROM leases l
+      JOIN lease_balance_index b ON b.lease_id=l.id
+      JOIN house_index i ON i.id=l.house_id
+      LEFT JOIN lease_renewals dst ON dst.previous_id=l.id AND dst.cancelled_on IS NULL
+    <if test="filter.text != ''">
+      WHERE instr(i.keywords, #{filter.text}) &gt; 0
+         OR instr(lower(l.tenant), #{filter.text}) &gt; 0
+         OR instr(l.phone, #{filter.text}) &gt; 0
+      <if test="filter.qualified">
+         OR i.community_id IN (
+              SELECT a.id FROM address_community a JOIN address_district d ON d.id = a.district_id
+              WHERE a.name_key || '-' || d.name_key = #{filter.text}
+         )
+      </if>
+    </if>
+    ), flags AS (
+      SELECT id, closed, end_date, overdue,
+             rent_due OR (NOT finished AND missing_deposit) AS due,
+             NOT finished AND NOT has_next AND end_date BETWEEN #{filter.today} AND #{filter.deadline} AS expiring,
+             NOT finished AND NOT has_next AND end_date &lt; #{filter.today} AS checkout,
+             finished AND (credit OR rent_due) AS settling,
+             finished AND NOT (credit OR rent_due) AS settled
+      FROM candidates
+    )
+  </sql>
+  <select id="totals" resultType="io.zpb.house.dao.entity.LeaseTotals">
+    <include refid="scope"/>
+    SELECT count(*), count(*) FILTER (WHERE due), count(*) FILTER (WHERE overdue),
+           count(*) FILTER (WHERE expiring), count(*) FILTER (WHERE checkout),
+           count(*) FILTER (WHERE settling), count(*) FILTER (WHERE settled)
+    FROM flags
+  </select>
+  <select id="page" resultType="io.zpb.house.dao.entity.LeaseRow">
+    <include refid="scope"/>,
+    selected AS MATERIALIZED (
+      SELECT id,closed,end_date FROM flags
+      <choose>
+        <when test="tab == '待收款'">WHERE due</when>
+        <when test="tab == '已欠租'">WHERE overdue</when>
+        <when test="tab == '即将到期'">WHERE expiring</when>
+        <when test="tab == '待退租'">WHERE checkout</when>
+        <when test="tab == '待结算'">WHERE settling</when>
+        <when test="tab == '已结束'">WHERE settled</when>
+      </choose>
+      ORDER BY closed, end_date, id DESC LIMIT #{limit} OFFSET #{offset}
+    )
+    <include refid="io.zpb.house.dao.mapper.LeaseMapper.leaseProjection"/>
+    JOIN selected p ON p.id=l.id
+    ORDER BY p.closed, p.end_date, p.id DESC
+  </select>
+</mapper>

@@ -1,27 +1,28 @@
-package io.zpb.house.service;
+package io.zpb.house.dao;
 
-import static io.zpb.house.service.HouseService.code;
+import static io.zpb.house.model.vo.HouseViews.code;
 
-import io.zpb.house.dao.Mappers;
+import io.zpb.house.dao.mapper.HouseHistoryMapper;
 import io.zpb.house.dao.mapper.HouseMapper;
+import io.zpb.house.dao.mapper.HousePageMapper;
+import io.zpb.house.model.HouseFilter;
 import io.zpb.house.model.HouseForm;
-import io.zpb.house.service.HouseService.Follow;
-import io.zpb.house.service.HouseService.Photo;
-import io.zpb.house.service.HouseService.View;
+import io.zpb.house.model.vo.HouseViews.Follow;
+import io.zpb.house.model.vo.HouseViews.Options;
+import io.zpb.house.model.vo.HouseViews.Photo;
+import io.zpb.house.model.vo.HouseViews.View;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 在同一个读快照内批量读取房源、照片和跟进，避免为每套房重复查询。 */
-public final class HouseQueries {
-    private final JsonMapper json;
-
-    public HouseQueries(JsonMapper json) {
-        this.json = json;
-    }
+@Component
+public final class HouseQueryRepository {
+    private final JsonMapper json = JsonMapper.builder().build();
 
     public List<View> load(Connection c, Long id, boolean deleted) throws SQLException {
         return load(c, id == null ? null : List.of(id), deleted, false);
@@ -76,5 +77,39 @@ public final class HouseQueries {
                     ? List.copyOf(index.values())
                     : ids.stream().map(index::get).toList();
         });
+    }
+
+    public static Long revision(Connection c) throws SQLException {
+        return Mappers.call(c, HousePageMapper.class, HousePageMapper::revision);
+    }
+
+    public static List<HouseHistoryMapper.Snapshot> history(Connection c, long id, long before, int limit)
+            throws SQLException {
+        return Mappers.call(c, HouseHistoryMapper.class, mapper -> mapper.page(id, before, limit));
+    }
+
+    public Options options(Connection c, boolean deleted) throws SQLException {
+        return Mappers.call(
+                c,
+                HousePageMapper.class,
+                m -> new Options(
+                        m.choices(deleted, "district"), m.choices(deleted, "community"),
+                        m.choices(deleted, "orientation"), m.choices(deleted, "decoration")));
+    }
+
+    public List<HousePageMapper.StatusCount> counts(Connection c, HouseFilter filter) throws SQLException {
+        return Mappers.call(c, HousePageMapper.class, mapper -> mapper.statusCounts(filter));
+    }
+
+    public List<Long> pageIds(Connection c, HouseFilter filter, long offset) throws SQLException {
+        return Mappers.call(c, HousePageMapper.class, mapper -> mapper.ids(filter, offset));
+    }
+
+    public Long lastId(Connection c) throws SQLException {
+        return Mappers.call(c, HousePageMapper.class, HousePageMapper::lastId);
+    }
+
+    public List<String> exportBatch(Connection c, HouseFilter filter, int offset, int limit) throws SQLException {
+        return Mappers.call(c, HousePageMapper.class, mapper -> mapper.exportBatch(filter, offset, limit));
     }
 }

@@ -14,14 +14,25 @@ import org.springframework.stereotype.Service;
 /** 手动备份、定时任务和恢复校验共享一个任务状态。只读拦截器从同一服务检查恢复标记。 */
 @Service
 public final class BackupService {
-    public record State(List<BackupFiles.Item> items, String pending, String busy, String message, String error) {}
+    public record State(
+            List<BackupFiles.Item> items,
+            String pending,
+            String busy,
+            String message,
+            String error,
+            String localPath,
+            BackupMirror.State mirror) {}
 
     private final BackupFiles files;
+    private final BackupMirror mirror;
+    private final String localPath;
     private String busy = "";
     private String message = "";
     private String error = "";
 
-    public BackupService(Db db) {
+    public BackupService(Db db, BackupMirror mirror) {
+        this.mirror = mirror;
+        localPath = db.dir().resolve("backups").toString();
         files = new BackupFiles(db);
         if (db.restoreResult.startsWith("恢复失败")) error = db.restoreResult;
         else message = db.restoreResult;
@@ -44,7 +55,7 @@ public final class BackupService {
 
     // 调用方持有服务锁，将任务名、消息和备份列表作为一次响应返回。
     private State snapshot() throws IOException {
-        return new State(files.list(), files.pendingId(), busy, message, error);
+        return new State(files.list(), files.pendingId(), busy, message, error, localPath, mirror.state());
     }
 
     @FunctionalInterface
@@ -85,12 +96,32 @@ public final class BackupService {
     @Scheduled(initialDelay = 5_000, fixedDelay = 600_000)
     public synchronized void daily() {
         if (!busy.isEmpty() || pending()) return;
-        start("自动备份", () -> files.daily(System.currentTimeMillis()), null);
+        start(
+                "自动备份",
+                () -> {
+                    files.daily(System.currentTimeMillis());
+                    mirror.request(false);
+                },
+                null);
     }
 
     public synchronized State create() throws IOException {
         Actor.requireAdmin();
-        start("手动备份", () -> files.create("manual", System.currentTimeMillis(), null), "备份已完成。");
+        start(
+                "手动备份",
+                () -> {
+                    files.create("manual", System.currentTimeMillis(), null);
+                    mirror.request(false);
+                },
+                "备份已完成。");
+        return snapshot();
+    }
+
+    public synchronized State mirror(String remoteAddress) throws IOException {
+        Actor.requireAdmin();
+        if (!Lan.local(remoteAddress)) throw new ApiError(403, "请在服务器本机重新检测备份盘");
+        if (pending()) throw new ApiError(409, "正在等待恢复，请完成恢复后再试");
+        mirror.request(true);
         return snapshot();
     }
 

@@ -1,58 +1,7 @@
 package io.zpb.house.model;
 
-import java.math.BigDecimal;
-import java.util.List;
-import java.util.Map;
-
 public final class LeaseModels {
     private LeaseModels() {}
-
-    public record Sign(
-            long houseId,
-            long houseVersion,
-            String tenant,
-            String phone,
-            String start,
-            String end,
-            BigDecimal rent,
-            BigDecimal deposit,
-            int cycle,
-            String notes) {}
-
-    public record Edit(
-            long version,
-            String tenant,
-            String phone,
-            String start,
-            String end,
-            BigDecimal rent,
-            BigDecimal deposit,
-            int cycle,
-            String notes) {}
-
-    public record Receipt(long version, String kind, BigDecimal amount, String paidOn, String note) {}
-
-    public record Checkout(long version, String date, String note) {}
-
-    public record VoidInput(long version, String reason) {}
-
-    public record Entry(
-            long id,
-            String category,
-            long delta,
-            String paidOn,
-            String note,
-            String operator,
-            long createdAt,
-            String voidedBy,
-            long voidedAt,
-            String reason) {}
-
-    public record Detail(Lease lease, List<Bill> bills, List<Entry> payments, String today) {}
-
-    public record Settlement(long version, long total, long rentalDifference, long held) {}
-
-    public record Page(List<Lease> items, int page, Map<String, Integer> counts, String today) {}
 
     public record Bill(String start, String end, long due, long paid) {}
 

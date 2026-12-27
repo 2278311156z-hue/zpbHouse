@@ -61,7 +61,7 @@ namespace Qiju
                 await ReportManual("downloading");
                 if (PrioritizeRequiredUpdate())
                     return;
-                var next = await Task.Run(() => ClientUpdate.Download(origin));
+                var next = await Task.Run(() => heartbeat == null ? ClientUpdate.Download(origin) : heartbeat.Download());
                 if (!IsActivePage(browser, id))
                     return;
                 if (next.Build <= ClientUpdate.Current)
@@ -78,11 +78,18 @@ namespace Qiju
                     await ReportManual("idle");
                     return;
                 }
-                await ReportManual("installing");
+                // 确认窗口打开期间试点可能已被撤销，安装前核对目标版本。
+                var policy = heartbeat == null ? null : await Report("installing");
                 if (!Current(browser, id) || !ready)
                     return;
                 if (PrioritizeRequiredUpdate())
                     return;
+                if (policy != null && policy.build != next.Build)
+                {
+                    await ReportManual("idle");
+                    MessageBox.Show(this, "发布计划已变化，请重新检查更新。", "栖居 · 客户端更新");
+                    return;
+                }
                 await InstallAndRestart(next);
             }
             catch (Exception ex)

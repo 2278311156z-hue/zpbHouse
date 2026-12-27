@@ -1,17 +1,14 @@
 package io.zpb.house.dao.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import io.zpb.house.dao.entity.AddressPair;
 import io.zpb.house.dao.entity.CommunityEntity;
+import io.zpb.house.dao.entity.CommunitySeed;
+import io.zpb.house.dao.entity.LocationRow;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 
 public interface AddressMapper extends BaseMapper<CommunityEntity> {
-    record AddressPair(String district, String community) {}
-
-    record Seed(String districtKey, String communityKey, String name) {}
-
-    record LocationRow(long id, String district, String community) {}
-
     record CommunityRow(
             long id, long districtId, String name, boolean builtin, long count, long archived, long version) {}
 
@@ -23,9 +20,9 @@ public interface AddressMapper extends BaseMapper<CommunityEntity> {
 
     List<AddressPair> importedAddresses();
 
-    int addSeedCommunities(@Param("items") List<Seed> items);
+    int addSeedCommunities(@Param("items") List<CommunitySeed> items);
 
-    int markImported(@Param("items") List<Seed> items);
+    int markImported(@Param("items") List<CommunitySeed> items);
 
     int updateSource(long checksum);
 

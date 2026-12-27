@@ -4,7 +4,8 @@ import io.zpb.house.dao.HouseTransactions;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.HouseForm;
 import io.zpb.house.service.AddressService;
-import io.zpb.house.service.HouseService;
+import io.zpb.house.service.BusinessTransactions;
+import io.zpb.house.service.HouseRecords;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -15,20 +16,21 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 @Service
-public record ExcelImportService(HouseService store) {
+public record ExcelImportService(BusinessTransactions transactions, HouseRecords store) {
     public record Issue(int line, String reason) {}
 
     public record Result(List<Integer> accepted, List<Issue> skipped, List<String> sample) {}
 
     /** 预检执行建档的全部校验后回滚，正式导入再次校验，避免预检期间有人新增同一房源。 */
     public Result preview(List<ExcelRows.Row> rows) throws SQLException {
-        return store.tx(true, c -> HouseTransactions.savepoint(c, true, connection -> importRows(connection, rows)));
+        return transactions.write(
+                c -> HouseTransactions.savepoint(c, true, connection -> importRows(connection, rows)));
     }
 
     public Result save(List<ExcelRows.Row> rows, Set<Integer> accepted) throws SQLException {
         var selected =
                 rows.stream().filter(row -> accepted.contains(row.line())).toList();
-        return store.tx(true, c -> importRows(c, selected));
+        return transactions.write(c -> importRows(c, selected));
     }
 
     private Result importRows(Connection c, List<ExcelRows.Row> rows) throws SQLException {

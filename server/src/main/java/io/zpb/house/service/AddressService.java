@@ -1,15 +1,18 @@
 package io.zpb.house.service;
 
 import io.zpb.house.dao.AddressRepository;
+import io.zpb.house.dao.entity.AddressPair;
+import io.zpb.house.dao.entity.CommunitySeed;
 import io.zpb.house.dao.entity.DistrictEntity;
-import io.zpb.house.dao.mapper.AddressMapper.AddressPair;
-import io.zpb.house.dao.mapper.AddressMapper.LocationRow;
-import io.zpb.house.dao.mapper.AddressMapper.Seed;
+import io.zpb.house.dao.entity.LocationRow;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.Actor;
 import io.zpb.house.model.HouseForm;
 import io.zpb.house.model.Location;
 import io.zpb.house.model.SearchKey;
+import io.zpb.house.model.vo.AddressViews.Community;
+import io.zpb.house.model.vo.AddressViews.Directory;
+import io.zpb.house.model.vo.AddressViews.District;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -22,13 +25,6 @@ import org.springframework.core.io.ClassPathResource;
 
 /** 字典与房源共用一个事务。房屋档案保留原来可独立读取的 JSON，检索索引关联稳定的小区 ID。 */
 public final class AddressService {
-    public record District(long id, String name, boolean builtin) {}
-
-    public record Community(
-            long id, long districtId, String name, boolean builtin, long count, long archived, long version) {}
-
-    public record Directory(List<District> districts, List<Community> communities, long defaultDistrictId) {}
-
     private static final int LINK_BATCH_SIZE = 256;
 
     private AddressService() {}
@@ -56,7 +52,7 @@ public final class AddressService {
         if (AddressRepository.hasSource(c, hash.getValue())) return;
         var seen = new HashSet<>(AddressRepository.importedAddresses(c));
         var districts = new LinkedHashMap<String, String>();
-        var additions = new LinkedHashMap<AddressPair, Seed>();
+        var additions = new LinkedHashMap<AddressPair, CommunitySeed>();
         for (var line : new String(data, StandardCharsets.UTF_8)
                 .replaceFirst("^\uFEFF", "")
                 .lines()
@@ -70,7 +66,8 @@ public final class AddressService {
             if (fields.length == 1 || fields[1].isBlank()) continue;
             String community = name(fields[1], true);
             var key = new AddressPair(districtKey, SearchKey.normalize(community));
-            if (!seen.contains(key)) additions.putIfAbsent(key, new Seed(districtKey, key.community(), community));
+            if (!seen.contains(key))
+                additions.putIfAbsent(key, new CommunitySeed(districtKey, key.community(), community));
         }
         if (districts.isEmpty()) throw new SQLException("西安区县清单为空");
         AddressRepository.importSeed(c, districts, List.copyOf(additions.values()), hash.getValue());
@@ -235,7 +232,7 @@ public final class AddressService {
         return addCommunity(c, addDistrict(c, district, true), community, true);
     }
 
-    public static void change(Connection c, HouseService store, Community old, District district, String raw)
+    public static void change(Connection c, HouseRecords store, Community old, District district, String raw)
             throws SQLException {
         String value = name(raw, true);
         if (district.id() != old.districtId() || !value.equals(old.name())) {

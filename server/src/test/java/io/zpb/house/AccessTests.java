@@ -15,10 +15,10 @@ import io.zpb.house.model.AccountModels;
 import io.zpb.house.model.Actor;
 import io.zpb.house.network.HouseDiscovery;
 import io.zpb.house.network.Lan;
+import io.zpb.house.network.LanMonitor;
 import io.zpb.house.security.AccessGate;
 import io.zpb.house.service.AccountService;
 import io.zpb.house.service.ClientReleaseService;
-import io.zpb.house.service.HouseService;
 import io.zpb.license.LicenseClients;
 import io.zpb.license.LicenseStatus;
 import java.net.Inet4Address;
@@ -49,7 +49,7 @@ class AccessTests {
     @Test
     void accountsAndSessions(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
-        new HouseService(db);
+        TestServices.houses(db);
         var accounts = new AccountService(db);
         assertTrue(accounts.needsSetup());
         var admin = accounts.create(ADMIN, true);
@@ -184,9 +184,9 @@ class AccessTests {
         var trust = Map.of("test", (RSAPublicKey) keys.getPublic());
         var dir = root.resolve("license");
         try (var license = LicenseClients.open("house-access-test", dir, trust)) {
-            var discovery = new HouseDiscovery(db, Lan.loopback());
-            var api = new AccountController(
-                    accounts, Lan.loopback(), license, discovery, new ClientReleaseService(db, "missing.zip"));
+            var discovery = new HouseDiscovery(db);
+            var network = new LanMonitor(discovery, true);
+            var api = new AccountController(accounts, network, license, new ClientReleaseService(db, "missing.zip"));
             var state = api.session(new MockHttpServletRequest("GET", "/api/session"));
             var out = JsonMapper.builder().build().valueToTree(state);
             assertEquals("qiju-house", out.path("product").asString());
@@ -194,7 +194,7 @@ class AccessTests {
             assertNotEquals(license.current().licenseId(), state.instanceId());
             assertFalse(out.path("discovery").asBoolean(true));
             var gate = new AccessGate(
-                    accounts, license, Lan.loopback(), JsonMapper.builder().build());
+                    accounts, license, network, JsonMapper.builder().build());
             assertEquals(401, check(gate, "/api/houses", null));
             assertEquals(401, check(gate, "/api/addresses", null));
             assertEquals(403, check(gate, "/api/addresses", session));

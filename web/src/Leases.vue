@@ -1,52 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onBeforeUnmount, shallowRef } from 'vue'
 import { ChevronLeft, ChevronRight, Plus, ReceiptText, RefreshCw, Search } from '@lucide/vue'
-import { getLease, getLeases } from './api/leases'
+import { getLease } from './api/leases'
+import { useLeaseList } from './composables/useLeaseList'
 import { explain, toast } from './api'
-import { type Lease, type Detail, type LeasePage } from './types/lease'
+import type { Lease, Detail } from './types/lease'
 import { money, endLabel, periods, badge, renewable } from './leases'
 import { address } from './utils/format'
 import LeaseForm from './LeaseForm.vue'
 import LeaseDetails from './LeaseDetails.vue'
 
-const tabs = ['全部租约', '待收款', '已欠租', '即将到期', '待退租', '待结算', '已结束']
-const query = ref('')
-const tab = ref(tabs[0])
-const size = ref(10)
-const error = ref('')
-const list = ref<HTMLDivElement>()
-const result = shallowRef<LeasePage>()
 const form = shallowRef<{ initial?: Lease; renew?: boolean }>()
 const selected = shallowRef<Detail>()
-const page = computed(() => result.value?.page ?? 1)
-const total = computed(() => result.value?.counts[tab.value] ?? 0)
-const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
-let sequence = 0
+const { tabs, query, tab, size, error, result, page, total, pages, load, resetSearch } = useLeaseList(() =>
+  Boolean(form.value || selected.value),
+)
+
 let detailRequest = 0
-let timer = 0
-async function load(pageNumber = page.value, reset = false) {
-  clearTimeout(timer)
-  const id = ++sequence
-  try {
-    const data = await getLeases(query.value, tab.value, pageNumber, size.value)
-    if (id !== sequence) return
-    result.value = data
-    error.value = ''
-    if (reset && list.value) list.value.scrollTop = 0
-  } catch (e) {
-    if (id === sequence) error.value = explain(e)
-  }
-}
-watch(query, () => {
-  sequence++
-  clearTimeout(timer)
-  timer = window.setTimeout(() => load(1, true), 230)
-})
-watch([tab, size], () => load(1, true))
-onMounted(() => load())
 onBeforeUnmount(() => {
-  clearTimeout(timer)
-  sequence++
   detailRequest++
 })
 async function open(id: number, mode: 'view' | 'edit' | 'renew' = 'view') {
@@ -73,10 +44,6 @@ function closeDetails() {
 function addLease() {
   detailRequest++
   form.value = {}
-}
-function resetSearch() {
-  query.value = ''
-  tab.value = tabs[0]
 }
 function saved(detail: Detail) {
   if (!form.value?.initial || form.value.renew) selected.value = detail

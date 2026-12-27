@@ -30,3 +30,12 @@ CREATE TABLE IF NOT EXISTS lease_payments (
 );
 --
 CREATE INDEX IF NOT EXISTS lease_ledger ON lease_payments(lease_id,id);
+--
+-- 与日历无关的账务派生值。初次安装及恢复旧库后从租约及原始流水补齐。
+CREATE TABLE IF NOT EXISTS lease_balance_index (
+    lease_id INTEGER PRIMARY KEY REFERENCES leases(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL, first_unpaid TEXT NOT NULL,
+    missing_deposit INTEGER NOT NULL, credit INTEGER NOT NULL
+);
+--
+CREATE INDEX IF NOT EXISTS lease_list_order ON leases((checked_out IS NOT NULL),end_date,id DESC);

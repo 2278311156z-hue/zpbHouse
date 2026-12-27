@@ -51,6 +51,7 @@ export interface Detail {
 }
 
 export interface LeasePage {
+  revision?: string
   items: Lease[]
   counts: Record<string, number>
   page: number

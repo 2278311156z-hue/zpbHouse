@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { FileSignature, Search, X } from '@lucide/vue'
 import { address, formatMoney } from './utils/format'
 import { saveLease } from './api/leases'
-import { api, explain } from './api'
+import { explain } from './api'
+import { houses } from './api/houses'
+import DiscardDialog from './DiscardDialog.vue'
 import { type House, type HousePage } from './models/house'
 import { type Detail, type Lease } from './types/lease'
 import { money, periods, yearEnd } from './leases'
@@ -40,7 +42,7 @@ let timer = 0
 async function lookup() {
   const id = ++seq
   try {
-    const data = await api<HousePage>('houses/page?size=20&q=' + encodeURIComponent(query.value.trim()))
+    const data = await houses.page('size=20&q=' + encodeURIComponent(query.value.trim()), 1)
     if (id === seq) {
       options.value = data
       lookupError.value = ''
@@ -78,6 +80,19 @@ if (!lease || renew) {
     { immediate: true },
   )
 }
+const discard = ref(false)
+const fields = computed(() => ({
+  tenant: tenant.value,
+  phone: phone.value,
+  start: start.value,
+  end: end.value,
+  rent: rent.value,
+  deposit: deposit.value,
+  cycle: cycle.value,
+  notes: notes.value,
+}))
+// 等自动带出的续租日期和默认到期日都就绪后再记录初值。
+const initialFields = JSON.stringify(fields.value)
 async function submit() {
   if (!lease && !house.value) {
     error.value = '请先搜索并选择房源'
@@ -87,17 +102,7 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    const fields = {
-      tenant: tenant.value,
-      phone: phone.value,
-      start: start.value,
-      end: end.value,
-      rent: rent.value,
-      deposit: deposit.value,
-      cycle: cycle.value,
-      notes: notes.value,
-    }
-    const data = await saveLease(fields, house.value, lease, renew)
+    const data = await saveLease(fields.value, house.value, lease, renew)
     emit('saved', data)
   } catch (e) {
     error.value = explain(e)
@@ -106,7 +111,9 @@ async function submit() {
   }
 }
 function close() {
-  if (!busy.value) emit('close')
+  if (busy.value) return
+  if (house.value || JSON.stringify(fields.value) !== initialFields) discard.value = true
+  else emit('close')
 }
 </script>
 
@@ -246,6 +253,12 @@ function close() {
         </button>
       </footer>
     </form>
+    <DiscardDialog
+      v-if="discard"
+      message="本次填写的租约信息尚未保存。"
+      @cancel="discard = false"
+      @discard="emit('close')"
+    />
   </Modal>
 </template>
 

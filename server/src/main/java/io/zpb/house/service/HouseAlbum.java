@@ -1,12 +1,11 @@
 package io.zpb.house.service;
 
-import static io.zpb.house.service.HouseService.activeHouse;
-import static io.zpb.house.service.HouseService.event;
+import static io.zpb.house.service.HouseRecords.activeHouse;
+import static io.zpb.house.service.HouseRecords.event;
 
 import io.zpb.house.dao.Db;
-import io.zpb.house.dao.Mappers;
+import io.zpb.house.dao.PhotoRepository;
 import io.zpb.house.dao.entity.HousePhotoEntity;
-import io.zpb.house.dao.mapper.HousePhotoMapper;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.Actor;
 import java.io.IOException;
@@ -23,16 +22,18 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Component
 public final class HouseAlbum {
-    private final HouseService store;
+    private final BusinessTransactions transactions;
+    private final PhotoRepository photos;
     private final Path directory;
 
-    public HouseAlbum(HouseService store, Db db) throws IOException {
-        this.store = store;
+    public HouseAlbum(BusinessTransactions transactions, PhotoRepository photos, Db db) throws IOException {
+        this.transactions = transactions;
+        this.photos = photos;
         directory = Files.createDirectories(db.dir().resolve("photos"));
     }
 
-    private static HousePhotoEntity find(Connection c, long id) throws SQLException {
-        var photo = Mappers.call(c, HousePhotoMapper.class, mapper -> mapper.findVisible(id));
+    private HousePhotoEntity find(Connection c, long id) throws SQLException {
+        var photo = photos.find(c, id);
         if (photo == null) throw new ApiError(404, "图片不存在或已移除");
         return photo;
     }
@@ -44,7 +45,7 @@ public final class HouseAlbum {
     }
 
     public byte[] read(long id, boolean thumb) throws SQLException {
-        var photo = store.tx(false, c -> find(c, id));
+        var photo = transactions.read(c -> find(c, id));
         try {
             return Files.readAllBytes(file(photo.getStorageKey(), thumb));
         } catch (IOException ex) {
@@ -52,12 +53,12 @@ public final class HouseAlbum {
         }
     }
 
-    private static Set<Long> existing(Connection c, long house) throws SQLException {
+    private Set<Long> existing(Connection c, long house) throws SQLException {
         activeHouse(c, house);
-        return Mappers.call(c, HousePhotoMapper.class, mapper -> mapper.visibleIds(house));
+        return photos.visibleIds(c, house);
     }
 
-    private static boolean isFirst(Connection c, long house) throws SQLException {
+    private boolean isFirst(Connection c, long house) throws SQLException {
         int count = existing(c, house).size();
         if (count >= 30) throw new ApiError(409, "每套房最多保留 30 张照片");
         return count == 0;
@@ -65,20 +66,16 @@ public final class HouseAlbum {
 
     public void add(long house, MultipartFile upload, String category) throws SQLException {
         if (!Set.of("室内图", "户型图", "其他").contains(category)) throw new ApiError(400, "照片分类无效");
-        store.tx(false, c -> isFirst(c, house));
+        transactions.read(c -> isFirst(c, house));
         String key = UUID.randomUUID().toString();
         Path full = file(key, false);
         Path thumb = file(key, true);
         // 转码与文件写入均在写事务之外，文件成功后重新检查房屋和数量。
         try {
             HouseImages.process(upload, full, thumb);
-            store.tx(true, c -> {
+            transactions.write(c -> {
                 boolean first = isFirst(c, house);
-                Mappers.call(
-                        c,
-                        HousePhotoMapper.class,
-                        mapper -> mapper.append(
-                                house, key, category, first, Actor.current().id()));
+                photos.append(c, house, key, category, first, Actor.current().id());
                 event(c, house, "上传照片");
                 return null;
             });
@@ -95,28 +92,20 @@ public final class HouseAlbum {
 
     public void remove(long id) throws SQLException {
         var actor = Actor.current();
-        store.tx(true, c -> {
+        transactions.write(c -> {
             var photo = find(c, id);
             if (!actor.admin() && actor.id() != photo.getUploaderId()) throw new ApiError(403, "只能移除自己上传的照片");
-            Mappers.call(c, HousePhotoMapper.class, mapper -> {
-                int changed = mapper.markRemoved(id, System.currentTimeMillis());
-                if (photo.getCover()) mapper.promoteFirst(photo.getHouseId());
-                return changed;
-            });
+            photos.remove(c, photo);
             event(c, photo.getHouseId(), "移除照片 #" + id);
             return null;
         });
     }
 
     public void cover(long id) throws SQLException {
-        store.tx(true, c -> {
+        transactions.write(c -> {
             var photo = find(c, id);
             if (photo.getCover()) return null;
-            Mappers.call(c, HousePhotoMapper.class, mapper -> {
-                // 同一房源只有一个有效封面，须先释放旧封面的唯一索引。
-                mapper.clearCover(photo.getHouseId());
-                return mapper.setCover(id);
-            });
+            photos.cover(c, photo);
             event(c, photo.getHouseId(), "设置封面 #" + id);
             return null;
         });
@@ -124,11 +113,11 @@ public final class HouseAlbum {
 
     public void order(long house, List<Long> ids) throws SQLException {
         if (ids == null || ids.size() > 30) throw new ApiError(400, "照片排序无效");
-        store.tx(true, c -> {
+        transactions.write(c -> {
             var current = existing(c, house);
             if (current.size() != ids.size() || !current.equals(new HashSet<>(ids)))
                 throw new ApiError(409, "照片列表已变化，请刷新后再排序");
-            Mappers.call(c, HousePhotoMapper.class, mapper -> mapper.order(ids));
+            photos.order(c, ids);
             event(c, house, "调整照片顺序");
             return null;
         });

@@ -7,6 +7,7 @@ import { dateText, address } from './utils/format'
 import { type Detail, type Entry, type Settlement } from './types/lease'
 import { money, paymentOptions, periods, badge, renewable } from './leases'
 import Modal from './Modal.vue'
+import DiscardDialog from './DiscardDialog.vue'
 import LeaseForm from './LeaseForm.vue'
 
 const props = defineProps<{ initial: Detail }>()
@@ -49,6 +50,9 @@ function setDefault() {
   const choice = kinds.value.find((k) => k.name === kind.value)
   amount.value = choice ? (choice.default / 100).toFixed(2) : ''
 }
+const discard = ref(false)
+const entryFields = () => JSON.stringify([kind.value, amount.value, date.value, note.value])
+let initialFields = ''
 function open(name: string, selected?: Entry) {
   error.value = ''
   note.value = ''
@@ -56,6 +60,7 @@ function open(name: string, selected?: Entry) {
   kind.value = kinds.value[0]?.name ?? ''
   setDefault()
   date.value = name === endAction.value ? ceiling.value : today.value
+  initialFields = entryFields()
   action.value = name
 }
 let ticket = 0
@@ -78,7 +83,13 @@ watch([action, date], async () => {
   }
 })
 function dismiss() {
-  if (!busy.value) action.value = ''
+  if (busy.value) return
+  if (entryFields() !== initialFields) discard.value = true
+  else closeAction()
+}
+function closeAction() {
+  discard.value = false
+  action.value = ''
 }
 async function save() {
   if (busy.value) return
@@ -341,6 +352,12 @@ async function save() {
         </button>
       </footer>
     </form>
+    <DiscardDialog
+      v-if="discard"
+      message="本次填写的收退或结算信息尚未提交。"
+      @cancel="discard = false"
+      @discard="closeAction"
+    />
   </Modal>
 </template>
 

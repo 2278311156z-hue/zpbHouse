@@ -11,6 +11,7 @@ import io.zpb.house.dao.mapper.HouseMapper;
 import io.zpb.house.dao.mapper.HousePageMapper;
 import io.zpb.house.dao.mapper.HousePhotoMapper;
 import io.zpb.house.dao.mapper.LeaseMapper;
+import io.zpb.house.dao.mapper.LeasePageMapper;
 import io.zpb.house.dao.mapper.LeasePaymentMapper;
 import io.zpb.house.dao.mapper.LeaseRenewalMapper;
 import io.zpb.house.dao.mapper.UserMapper;
@@ -29,7 +30,7 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.transaction.managed.ManagedTransactionFactory;
 
 /** MyBatis-Plus 只借用调用方的连接。SQLite 的写锁、保存点及提交回滚由外层事务统一管理。 */
-public final class Mappers {
+final class Mappers {
     private static final SqlSessionFactory FACTORY = buildFactory();
 
     private Mappers() {}
@@ -67,6 +68,7 @@ public final class Mappers {
                 DistrictMapper.class,
                 UserMapper.class,
                 LeaseMapper.class,
+                LeasePageMapper.class,
                 LeasePaymentMapper.class,
                 HousePhotoMapper.class,
                 HouseHistoryMapper.class,

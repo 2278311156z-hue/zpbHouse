@@ -223,7 +223,7 @@ namespace Qiju
             if (license.Text != licenseText)
                 license.Text = licenseText;
             SetStatus("●  服务运行中", setup ? "首次使用，请在本机打开客户端，创建管理员。"
-                : !network ? "请检查本机网络后重新启动服务。"
+                : !network ? "当前仅本机可用。连接内网后将自动更新地址，无需重启服务。"
                 : state.discovery == true ? "同网段客户端可自动发现此服务器，也可以手动填写内网地址。"
                 : "自动发现暂不可用，请在客户端手动填写内网地址。", Ui.Success);
             if (timer.Interval != 6000)
