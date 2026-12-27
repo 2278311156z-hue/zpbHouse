@@ -32,7 +32,10 @@ namespace Qiju
 
         internal static bool? AutoStart(ServiceController service)
         {
-            try { return service.StartType == ServiceStartMode.Automatic; }
+            try
+            {
+                return service.StartType == ServiceStartMode.Automatic;
+            }
             catch (InvalidOperationException) { return null; }
             catch (System.ComponentModel.Win32Exception) { return null; }
             catch (System.Security.SecurityException) { return null; }
@@ -41,33 +44,43 @@ namespace Qiju
         internal static bool? Recovery(string name)
         {
             var manager = OpenSCManager(null, null, ScManagerConnect);
-            if (manager == IntPtr.Zero) return null;
+            if (manager == IntPtr.Zero)
+                return null;
             IntPtr service = IntPtr.Zero, buffer = IntPtr.Zero;
             try
             {
                 service = OpenService(manager, name, ServiceQueryConfig);
-                if (service == IntPtr.Zero) return null;
+                if (service == IntPtr.Zero)
+                    return null;
                 const int capacity = 8192; // Maximum QueryServiceConfig2 buffer.
                 buffer = Marshal.AllocHGlobal(capacity);
                 int needed;
-                if (!QueryServiceConfig2(service, FailureActionsFlag, buffer, capacity, out needed)) return null;
+                if (!QueryServiceConfig2(service, FailureActionsFlag, buffer, capacity, out needed))
+                    return null;
                 // Require recovery for reported non-zero stops as well as process crashes.
-                if (Marshal.ReadInt32(buffer) == 0) return false;
-                if (!QueryServiceConfig2(service, FailureActions, buffer, capacity, out needed)) return null;
+                if (Marshal.ReadInt32(buffer) == 0)
+                    return false;
+                if (!QueryServiceConfig2(service, FailureActions, buffer, capacity, out needed))
+                    return null;
                 var actions = (Actions)Marshal.PtrToStructure(buffer, typeof(Actions));
-                if (actions.Count == 0) return false;
+                if (actions.Count == 0)
+                    return false;
                 // SC_ACTION contains two DWORDs (type and delay). Windows repeats the last action.
                 const int stride = 8;
                 long offset = actions.Items.ToInt64() - buffer.ToInt64();
-                if (offset < 0 || offset > capacity || actions.Count > (capacity - offset) / stride) return null;
+                if (offset < 0 || offset > capacity || actions.Count > (capacity - offset) / stride)
+                    return null;
                 for (int i = 0; i < actions.Count; i++)
-                    if (Marshal.ReadInt32(actions.Items, i * stride) != RestartService) return false;
+                    if (Marshal.ReadInt32(actions.Items, i * stride) != RestartService)
+                        return false;
                 return true;
             }
             finally
             {
-                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
-                if (service != IntPtr.Zero) CloseServiceHandle(service);
+                if (buffer != IntPtr.Zero)
+                    Marshal.FreeHGlobal(buffer);
+                if (service != IntPtr.Zero)
+                    CloseServiceHandle(service);
                 CloseServiceHandle(manager);
             }
         }

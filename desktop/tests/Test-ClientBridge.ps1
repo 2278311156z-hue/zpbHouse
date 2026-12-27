@@ -9,8 +9,10 @@ Copy-Item -Path "$root\dist\HouseClient\*.dll" -Destination $work
 $build = @('/nologo','/platform:x64','/target:winexe','/codepage:65001','/warnaserror+','/main:Qiju.ClientBridge',
     '/reference:System.Web.Extensions.dll',"/reference:$work\Microsoft.Web.WebView2.Core.dll",
     "/reference:$work\Microsoft.Web.WebView2.WinForms.dll","/out:$work\Bridge.exe",
-    "$root\Common.cs","$root\Discovery.cs","$root\ServerChoice.cs",'/reference:System.IO.Compression.dll','/reference:System.Security.dll',"$root\Shortcut.cs","$root\SavedLogin.cs","$root\ClientFleet.cs","$root\ClientInstance.cs","$root\ClientUpdate.cs","$root\Client.cs","$PSScriptRoot\ClientBridge.cs")
-& $compiler @build
+    '/reference:System.IO.Compression.dll','/reference:System.Security.dll',
+    "$PSScriptRoot\ClientBridge.cs")
+$clientSources = & "$root\ClientSources.ps1"
+& $compiler @build @clientSources
 if ($LASTEXITCODE -ne 0) { throw 'Cannot build test.' }
 Write-Output $work
 $test = Start-Process -FilePath "$work\Bridge.exe" -WorkingDirectory $work -PassThru -WindowStyle Hidden

@@ -36,7 +36,8 @@ namespace Qiju
 
         static bool Eligible(NetworkInterface nic)
         {
-            if (nic.OperationalStatus != OperationalStatus.Up) return false;
+            if (nic.OperationalStatus != OperationalStatus.Up)
+                return false;
             switch (nic.NetworkInterfaceType)
             {
                 case NetworkInterfaceType.Ethernet:
@@ -69,14 +70,18 @@ namespace Qiju
             internal static Exchange Create(IPAddress local, IPAddress netmask)
             {
                 if (local == null || netmask == null || local.AddressFamily != AddressFamily.InterNetwork
-                        || netmask.AddressFamily != AddressFamily.InterNetwork) return null;
+                        || netmask.AddressFamily != AddressFamily.InterNetwork)
+                    return null;
                 uint ip = Bits(local), mask = Bits(netmask), hosts = ~mask;
                 // No broadcast on /31 and /32. Reject noncontiguous masks and broadcasts beyond RFC1918.
-                if (mask == 0 || hosts < 3 || (hosts & (hosts + 1)) != 0) return null;
-                if ((ip & hosts) == 0 || (ip & hosts) == hosts) return null;
+                if (mask == 0 || hosts < 3 || (hosts & (hosts + 1)) != 0)
+                    return null;
+                if ((ip & hosts) == 0 || (ip & hosts) == hosts)
+                    return null;
                 if (!(((ip & 0xff000000u) == 0x0a000000u && mask >= 0xff000000u)
                     || ((ip & 0xfff00000u) == 0xac100000u && mask >= 0xfff00000u)
-                    || ((ip & 0xffff0000u) == 0xc0a80000u && mask >= 0xffff0000u))) return null;
+                    || ((ip & 0xffff0000u) == 0xc0a80000u && mask >= 0xffff0000u)))
+                    return null;
                 return new Exchange(local, ip, mask);
             }
 
@@ -90,7 +95,8 @@ namespace Qiju
                     (byte)(target >> 24), (byte)(target >> 16), (byte)(target >> 8), (byte)target
                 }), UdpPort);
                 byte[] bytes = new byte[16];
-                using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+                using (var random = RandomNumberGenerator.Create())
+                    random.GetBytes(bytes);
                 string nonce = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
                 Request = Encoding.ASCII.GetBytes("QIJU-HOUSE/1 DISCOVER " + nonce);
                 prefix = "QIJU-HOUSE/1 HERE " + nonce + " ";
@@ -101,15 +107,20 @@ namespace Qiju
             {
                 if (source == null || source.Port != UdpPort || source.AddressFamily != AddressFamily.InterNetwork
                     || length != prefix.Length + 32 + Suffix.Length || length > bytes.Length
-                    || found.Count >= Maximum || found.ContainsKey(source.Address) || excluded.Contains(source.Address)) return;
+                    || found.Count >= Maximum || found.ContainsKey(source.Address) || excluded.Contains(source.Address))
+                    return;
                 uint ip = Bits(source.Address);
-                if ((ip & mask) != network || ip == network || ip == (network | ~mask)) return;
+                if ((ip & mask) != network || ip == network || ip == (network | ~mask))
+                    return;
                 string line = Encoding.ASCII.GetString(bytes, 0, length);
-                if (!line.StartsWith(prefix, StringComparison.Ordinal) || !line.EndsWith(Suffix, StringComparison.Ordinal)) return;
+                if (!line.StartsWith(prefix, StringComparison.Ordinal) || !line.EndsWith(Suffix, StringComparison.Ordinal))
+                    return;
                 string id = line.Substring(prefix.Length, 32);
                 foreach (char c in id)
-                    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return;
-                found.Add(source.Address, new Candidate {
+                    if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f'))
+                        return;
+                found.Add(source.Address, new Candidate
+                {
                     Address = new UriBuilder("http", source.Address.ToString(), 9280).Uri,
                     InstanceId = id
                 });
@@ -130,7 +141,10 @@ namespace Qiju
         {
             var plans = new List<Exchange>();
             NetworkInterface[] interfaces;
-            try { interfaces = NetworkInterface.GetAllNetworkInterfaces(); }
+            try
+            {
+                interfaces = NetworkInterface.GetAllNetworkInterfaces();
+            }
             catch (NetworkInformationException) { return plans; }
             foreach (var nic in interfaces)
             {
@@ -141,11 +155,15 @@ namespace Qiju
                     foreach (var assigned in nic.GetIPProperties().UnicastAddresses)
                     {
                         IPAddress local = assigned.Address;
-                        if (local.AddressFamily != AddressFamily.InterNetwork) continue;
-                        if (!includeLocal) excluded.Add(local);
-                        if (!eligible || plans.Count >= Maximum) continue;
+                        if (local.AddressFamily != AddressFamily.InterNetwork)
+                            continue;
+                        if (!includeLocal)
+                            excluded.Add(local);
+                        if (!eligible || plans.Count >= Maximum)
+                            continue;
                         Exchange plan = Exchange.Create(local, assigned.IPv4Mask);
-                        if (plan != null) plans.Add(plan);
+                        if (plan != null)
+                            plans.Add(plan);
                     }
                 }
                 catch (NetworkInformationException) { } // An adapter may disappear during enumeration.
@@ -180,7 +198,10 @@ namespace Qiju
                 foreach (var plan in Bindings(excluded, includeLocal, token))
                 {
                     token.ThrowIfCancellationRequested();
-                    try { sockets.Add(Open(plan), plan); }
+                    try
+                    {
+                        sockets.Add(Open(plan), plan);
+                    }
                     catch (SocketException) { } // A blocked or disconnected interface must not suppress others.
                 }
                 var buffer = new byte[128];
@@ -195,7 +216,8 @@ namespace Qiju
                         Exchange plan = channel.Value;
                         try
                         {
-                            if (retry) socket.SendTo(plan.Request, plan.Broadcast);
+                            if (retry)
+                                socket.SendTo(plan.Request, plan.Broadcast);
                             // Cap work even if a network is noisy. No blocking ReceiveFrom on the UI thread.
                             for (int n = 0; n < Maximum && socket.Poll(0, SelectMode.SelectRead); ++n)
                             {
@@ -216,7 +238,8 @@ namespace Qiju
             }
             finally
             {
-                foreach (var socket in sockets.Keys) socket.Dispose();
+                foreach (var socket in sockets.Keys)
+                    socket.Dispose();
             }
         }
     }

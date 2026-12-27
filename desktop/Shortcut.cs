@@ -26,7 +26,8 @@ namespace Qiju
 
         static bool HasTarget(object shell, string desktop, string target)
         {
-            if (!Directory.Exists(desktop)) return false;
+            if (!Directory.Exists(desktop))
+                return false;
             try
             {
                 foreach (string path in Directory.EnumerateFiles(desktop, "*.lnk"))
@@ -36,7 +37,8 @@ namespace Qiju
                     {
                         link = Invoke(shell, "CreateShortcut", BindingFlags.InvokeMethod, path);
                         var destination = (string)Invoke(link, "TargetPath", BindingFlags.GetProperty);
-                        if (String.Equals(destination, target, StringComparison.OrdinalIgnoreCase)) return true;
+                        if (String.Equals(destination, target, StringComparison.OrdinalIgnoreCase))
+                            return true;
                     }
                     catch (Exception) { /* Ignore individual broken or unsupported shell links. */ }
                     finally { if (link != null) Marshal.ReleaseComObject(link); }
@@ -50,20 +52,25 @@ namespace Qiju
         // Separate paths allow isolated checks without touching a user's desktop.
         internal static void Ensure(string target, string desktop, string shared)
         {
-            if (!Directory.Exists(desktop) || !File.Exists(target)) return;
+            if (!Directory.Exists(desktop) || !File.Exists(target))
+                return;
             string name = Path.GetFileNameWithoutExtension(target);
-            if (name != "栖居管理系统" && name != "栖居管理服务端") return;
+            if (name != "栖居管理系统" && name != "栖居管理服务端")
+                return;
             string file = name + ".lnk";
             string shortcut = Path.Combine(desktop, file);
             if (File.Exists(shortcut) || Directory.Exists(shortcut) ||
-                (!String.IsNullOrEmpty(shared) && File.Exists(Path.Combine(shared, file)))) return;
+                (!String.IsNullOrEmpty(shared) && File.Exists(Path.Combine(shared, file))))
+                return;
 
             var type = Type.GetTypeFromProgID("WScript.Shell", false);
-            if (type == null) return;
+            if (type == null)
+                return;
             object shell = Activator.CreateInstance(type);
             try
             {
-                if (HasTarget(shell, desktop, target) || HasTarget(shell, shared, target)) return;
+                if (HasTarget(shell, desktop, target) || HasTarget(shell, shared, target))
+                    return;
                 // Save under a unique name first. File.Move cannot replace an existing desktop item.
                 string stage = Path.Combine(desktop, Guid.NewGuid().ToString("N") + ".lnk");
                 try

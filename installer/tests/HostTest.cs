@@ -17,19 +17,44 @@ namespace Qiju
 
         sealed class State
         {
-            public bool local { get; set; }
-            public bool setup { get; set; }
-            public bool demo { get; set; }
-            public bool discovery { get; set; }
-            public string instanceId { get; set; }
-            public string csrf { get; set; }
-            public string product { get; set; }
-            public long clientBuild { get; set; }
+            public bool local
+            {
+                get; set;
+            }
+            public bool setup
+            {
+                get; set;
+            }
+            public bool demo
+            {
+                get; set;
+            }
+            public bool discovery
+            {
+                get; set;
+            }
+            public string instanceId
+            {
+                get; set;
+            }
+            public string csrf
+            {
+                get; set;
+            }
+            public string product
+            {
+                get; set;
+            }
+            public long clientBuild
+            {
+                get; set;
+            }
         }
 
         static void Check(bool condition, string error)
         {
-            if (!condition) throw new InvalidDataException(error);
+            if (!condition)
+                throw new InvalidDataException(error);
         }
 
         static bool? ReadSignal(string name)
@@ -48,7 +73,10 @@ namespace Qiju
             bool? plugged = false;
             // Exercise real PowerSetRequest/ClearRequest and console-style status reads
             // with an isolated event and simulated supply changes, never edit a power plan.
-            var power = new ServicePower(Console.WriteLine, name, delegate { return plugged; });
+            var power = new ServicePower(Console.WriteLine, name, delegate
+            {
+                return plugged;
+            });
             using (power)
             {
                 Check(ReadSignal(name) == false, "Battery must not prevent automatic sleep");
@@ -84,12 +112,18 @@ namespace Qiju
                 request.Method = "POST";
                 request.ContentType = "application/json";
                 request.Headers["X-CSRF-TOKEN"] = token;
-                var payload = Encoding.UTF8.GetBytes(Json.Serialize(new { name = "Local test", phone = "18000000005",
-                    password = "Test-" + Guid.NewGuid().ToString("N") }));
-                using (var stream = request.GetRequestStream()) stream.Write(payload, 0, payload.Length);
+                var payload = Encoding.UTF8.GetBytes(Json.Serialize(new
+                {
+                    name = "Local test",
+                    phone = "18000000005",
+                    password = "Test-" + Guid.NewGuid().ToString("N")
+                }));
+                using (var stream = request.GetRequestStream())
+                    stream.Write(payload, 0, payload.Length);
             }
             using (var response = request.GetResponse())
-            using (var input = new StreamReader(response.GetResponseStream())) return input.ReadToEnd();
+            using (var input = new StreamReader(response.GetResponseStream()))
+                return input.ReadToEnd();
         }
 
         static int Main(string[] args)
@@ -106,7 +140,15 @@ namespace Qiju
                 {
                     using (var conflict = new HouseWorker(root, args[0], port))
                     {
-                        try { conflict.Start(delegate { }, delegate { }); throw new Exception("Port conflict ignored"); }
+                        try
+                        {
+                            conflict.Start(delegate
+                            {
+                            }, delegate
+                            {
+                            });
+                            throw new Exception("Port conflict ignored");
+                        }
                         catch (IOException ex) { Check(ex.Message.Contains(port.ToString()), "Wrong port error"); }
                         Check(ReadSignal(conflict.PowerEventName) == null, "Failed startup retained power guard");
                     }
@@ -123,7 +165,12 @@ namespace Qiju
                         using (var host = new HouseWorker(root, args[0], port))
                         {
                             signalName = host.PowerEventName;
-                            host.Start(delegate { }, delegate { exited.Set(); });
+                            host.Start(delegate
+                            {
+                            }, delegate
+                            {
+                                exited.Set();
+                            });
                             host.PowerChanged(true);
                             Check(ReadSignal(signalName) == (ServicePower.OnMains() == true), "Worker power status mismatch");
                             var cookies = new CookieContainer();

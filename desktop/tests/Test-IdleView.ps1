@@ -9,9 +9,10 @@ Copy-Item -Path "$root\dist\HouseClient\*.dll" -Destination $work
 $build = @('/nologo','/platform:x64','/target:winexe','/codepage:65001','/warnaserror+','/main:Qiju.IdleView',
     "/win32manifest:$root\Desktop.manifest",'/reference:System.Web.Extensions.dll',
     "/reference:$work\Microsoft.Web.WebView2.Core.dll","/reference:$work\Microsoft.Web.WebView2.WinForms.dll",
-    "/out:$work\IdleView.exe","$root\Common.cs","$root\Discovery.cs","$root\ServerChoice.cs",
-    '/reference:System.IO.Compression.dll','/reference:System.Security.dll',"$root\Shortcut.cs","$root\SavedLogin.cs","$root\ClientFleet.cs","$root\ClientInstance.cs","$root\ClientUpdate.cs","$root\Client.cs","$PSScriptRoot\IdleView.cs")
-& $compiler @build
+    "/out:$work\IdleView.exe",'/reference:System.IO.Compression.dll','/reference:System.Security.dll',
+    "$PSScriptRoot\IdleView.cs")
+$clientSources = & "$root\ClientSources.ps1"
+& $compiler @build @clientSources
 if ($LASTEXITCODE -ne 0) { throw 'Cannot build idle viewer.' }
 $test = Start-Process -FilePath "$work\IdleView.exe" -WorkingDirectory $work -PassThru -WindowStyle Hidden
 if (!$test.WaitForExit(85000)) {

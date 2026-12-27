@@ -30,9 +30,17 @@ namespace Qiju
 
         static Endpoint.State State(Uri uri, string id)
         {
-            return new Endpoint.State {
-                product = "qiju-house", instanceId = id, lan = uri.Host, csrf = "test", status = "ACTIVE",
-                setup = false, local = uri.IsLoopback, demo = false, discovery = true
+            return new Endpoint.State
+            {
+                product = "qiju-house",
+                instanceId = id,
+                lan = uri.Host,
+                csrf = "test",
+                status = "ACTIVE",
+                setup = false,
+                local = uri.IsLoopback,
+                demo = false,
+                discovery = true
             };
         }
 
@@ -48,14 +56,16 @@ namespace Qiju
             internal Scenario(params Discovery.Candidate[] items)
             {
                 Broadcast = items;
-                foreach (var item in items) Replies[item.Address] = State(item.Address, item.InstanceId);
+                foreach (var item in items)
+                    Replies[item.Address] = State(item.Address, item.InstanceId);
             }
 
             async Task<Discovery.Candidate[]> Discover(CancellationToken token)
             {
                 Scans++;
                 ScanToken = token;
-                if (Hold) await Task.Delay(Timeout.Infinite, token);
+                if (Hold)
+                    await Task.Delay(Timeout.Infinite, token);
                 await Task.Yield();
                 token.ThrowIfCancellationRequested();
                 return Broadcast;
@@ -63,10 +73,12 @@ namespace Qiju
 
             async Task<Endpoint.State> Inspect(Uri uri, int timeout)
             {
-                lock (Probes) Probes.Add(uri);
+                lock (Probes)
+                    Probes.Add(uri);
                 await Task.Yield();
                 Endpoint.State state;
-                if (!Replies.TryGetValue(uri, out state)) throw new IOException("模拟服务器不可用");
+                if (!Replies.TryGetValue(uri, out state))
+                    throw new IOException("模拟服务器不可用");
                 return state;
             }
 
@@ -89,13 +101,15 @@ namespace Qiju
         static T Field<T>(Connect form, string name) where T : Control
         {
             var field = typeof(Connect).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-            if (field == null) throw new Exception("Missing form control: " + name);
+            if (field == null)
+                throw new Exception("Missing form control: " + name);
             return (T)field.GetValue(form);
         }
 
         static void Check(bool ok, string reason)
         {
-            if (!ok) throw new Exception(reason);
+            if (!ok)
+                throw new Exception(reason);
         }
 
         static async Task Until(Connect form, Func<bool> ready, string description)
@@ -114,7 +128,8 @@ namespace Qiju
         {
             await Until(form, () => form.DialogResult == DialogResult.OK, "Expected connection to " + expected);
             Check(form.Address == expected, "Selected " + form.Address + ", expected " + expected);
-            if (id != null) Check(form.InstanceId == id, "Wrong persisted instance ID");
+            if (id != null)
+                Check(form.InstanceId == id, "Wrong persisted instance ID");
         }
 
         static async Task<Button> AwaitChoice(Connect form, int count)
@@ -129,7 +144,8 @@ namespace Qiju
                     choices.Items.Count == count),
                 "Expected " + count + " selectable servers");
             Check(form.DialogResult != DialogResult.OK, "Connected without explicit confirmation");
-            if (count > 0) Check(choices.Visible && choices.SelectedIndex == 0, "First choice should be preselected");
+            if (count > 0)
+                Check(choices.Visible && choices.SelectedIndex == 0, "First choice should be preselected");
             return submit;
         }
 
@@ -273,7 +289,8 @@ namespace Qiju
             local.setup = true;
             local.status = "UNLICENSED";
             setup.Replies[Local] = local;
-            using (var form = setup.Show()) await Accepted(form, Local, A);
+            using (var form = setup.Show())
+                await Accepted(form, Local, A);
             var uninitialized = new Scenario(Candidate(First, A));
             uninitialized.Replies[First].setup = true;
             using (var form = uninitialized.Show())
@@ -312,8 +329,13 @@ namespace Qiju
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var host = new Form { StartPosition = FormStartPosition.Manual, Location = Offscreen,
-                ShowInTaskbar = false, Opacity = 0 })
+            using (var host = new Form
+            {
+                StartPosition = FormStartPosition.Manual,
+                Location = Offscreen,
+                ShowInTaskbar = false,
+                Opacity = 0
+            })
             {
                 host.Shown += async delegate { await Run(host); };
                 Application.Run(host);

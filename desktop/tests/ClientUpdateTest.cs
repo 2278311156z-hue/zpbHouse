@@ -13,23 +13,36 @@ namespace Qiju
     // No production data path, WebView2 host or actual client startup in this test executable.
     static class Client
     {
-        internal static string Data { get { throw new NotSupportedException(); } }
+        internal static string Data
+        {
+            get
+            {
+                throw new NotSupportedException();
+            }
+        }
     }
     static class Endpoint
     {
-        internal static Uri Parse(string address) { throw new NotSupportedException(); }
+        internal static Uri Parse(string address)
+        {
+            throw new NotSupportedException();
+        }
     }
 
     static class ClientUpdateTest
     {
         static void Check(bool condition, string message)
         {
-            if (!condition) throw new Exception("Client update check failed: " + message);
+            if (!condition)
+                throw new Exception("Client update check failed: " + message);
         }
 
         static void Reject(Action action, string message)
         {
-            try { action(); }
+            try
+            {
+                action();
+            }
             catch (InvalidDataException) { return; }
             throw new Exception("Expected refusal: " + message);
         }
@@ -69,7 +82,9 @@ namespace Qiju
                     {
                         stream.ReadTimeout = stream.WriteTimeout = 5000;
                         Check(input.ReadLine() == "GET /client/HouseClient.zip HTTP/1.1", "download path");
-                        while (!String.IsNullOrEmpty(input.ReadLine())) { }
+                        while (!String.IsNullOrEmpty(input.ReadLine()))
+                        {
+                        }
                         var headers = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
                             + bytes.Length.ToString(CultureInfo.InvariantCulture) + "\r\n\r\n");
                         stream.Write(headers, 0, headers.Length);

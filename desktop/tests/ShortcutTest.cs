@@ -9,7 +9,8 @@ namespace Qiju
     {
         static void Check(bool condition, string description)
         {
-            if (!condition) throw new InvalidOperationException(description);
+            if (!condition)
+                throw new InvalidOperationException(description);
         }
 
         [STAThread]

@@ -13,13 +13,17 @@ namespace Qiju
     {
         static void Check(bool pass, string message)
         {
-            if (!pass) throw new Exception(message);
+            if (!pass)
+                throw new Exception(message);
         }
 
         static Process Launch(string name, string mode)
         {
-            return Process.Start(new ProcessStartInfo(Application.ExecutablePath, name + " " + mode) {
-                UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
+            return Process.Start(new ProcessStartInfo(Application.ExecutablePath, name + " " + mode)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
             });
         }
 
@@ -51,7 +55,9 @@ namespace Qiju
                 bool update = args[1] == "update";
                 using (var contender = new ClientInstance(name))
                 {
-                    if (update) using (var signal = EventWaitHandle.OpenExisting(name + ".attempt")) signal.Set();
+                    if (update)
+                        using (var signal = EventWaitHandle.OpenExisting(name + ".attempt"))
+                            signal.Set();
                     return contender.Enter(args[1] == "manage", update) == update ? 0 : 2;
                 }
             }
@@ -62,14 +68,15 @@ namespace Qiju
             {
                 using (var attempt = new EventWaitHandle(false, EventResetMode.ManualReset, name + ".attempt"))
                 using (var instance = new ClientInstance(name))
-                using (var window = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-12000,-12000), ShowInTaskbar = false })
+                using (var window = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-12000, -12000), ShowInTaskbar = false })
                 {
                     Check(instance.Enter(false, false), "First owner rejected");
                     int managed = 0;
                     var input = new TextBox();
                     window.Controls.Add(input);
                     instance.Attach(window, () => managed++);
-                    window.Shown += async delegate {
+                    window.Shown += async delegate
+                    {
                         try
                         {
                             input.Text = "unsaved draft";
@@ -92,7 +99,8 @@ namespace Qiju
                     };
                     Application.Run(window);
                 }
-                if (error != null) throw error;
+                if (error != null)
+                    throw error;
                 Check(updater != null && updater.WaitForExit(10000) && updater.ExitCode == 0, "Upgrade takeover failed");
                 Console.WriteLine("PASS: six concurrent launches, restore, unsaved form, management forwarding and upgrade handoff.");
                 return 0;

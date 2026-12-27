@@ -22,7 +22,7 @@ namespace Qiju
         int prompts, failures;
         bool approve;
 
-        ClientBridge(Uri target) : base(target, false, Root, new string('a',32))
+        ClientBridge(Uri target) : base(target, false, Root, new string('a', 32))
         {
             WindowState = FormWindowState.Normal;
             StartPosition = FormStartPosition.Manual;
@@ -30,13 +30,22 @@ namespace Qiju
             ShowInTaskbar = false;
         }
 
-        protected override bool ConfirmChange() { prompts++; return approve; }
-        protected override bool RetryLoad() { failures++; return false; }
+        protected override bool ConfirmChange()
+        {
+            prompts++;
+            return approve;
+        }
+        protected override bool RetryLoad()
+        {
+            failures++;
+            return false;
+        }
 
         static Uri Origin(TcpListener host)
         {
             int port = ((IPEndPoint)host.LocalEndpoint).Port;
-            if (port == Endpoint.Port) throw new Exception("Never test the production port.");
+            if (port == Endpoint.Port)
+                throw new Exception("Never test the production port.");
             return new Uri("http://127.0.0.1:" + port + "/");
         }
 
@@ -49,8 +58,11 @@ namespace Qiju
                 using (var reader = new StreamReader(stream))
                 {
                     string request = await reader.ReadLineAsync();
-                    if (request == null) continue;
-                    while (!String.IsNullOrEmpty(await reader.ReadLineAsync())) { }
+                    if (request == null)
+                        continue;
+                    while (!String.IsNullOrEmpty(await reader.ReadLineAsync()))
+                    {
+                    }
                     bool session = request.StartsWith("GET /api/session ");
                     string body = session ? "{\"setup\":false,\"demo\":true,\"local\":true,\"csrf\":\"client-test\"}" :
                         "<title>Client bridge test</title><input id=field value=unsaved>" +
@@ -69,7 +81,8 @@ namespace Qiju
             var timer = Stopwatch.StartNew();
             while (!ready())
             {
-                if (timer.ElapsedMilliseconds > 14000) throw new Exception("Desktop action timed out.");
+                if (timer.ElapsedMilliseconds > 14000)
+                    throw new Exception("Desktop action timed out.");
                 await Task.Delay(100);
             }
         }
@@ -79,7 +92,8 @@ namespace Qiju
             var timer = Stopwatch.StartNew();
             while (timer.ElapsedMilliseconds < 10000)
             {
-                if (view.CoreWebView2 != null && await view.ExecuteScriptAsync(condition) == "true") return;
+                if (view.CoreWebView2 != null && await view.ExecuteScriptAsync(condition) == "true")
+                    return;
                 await Task.Delay(100);
             }
             throw new Exception("Disposable login UI check timed out: " + condition);
@@ -88,9 +102,10 @@ namespace Qiju
         // The optional loopback port belongs to tests/workflow.mjs and contains only its new QA administrator.
         static async Task LoginUi(int port)
         {
-            if (port < 1024 || port == Endpoint.Port || port == 19280) throw new Exception("Expected an ephemeral QA port");
+            if (port < 1024 || port == Endpoint.Port || port == 19280)
+                throw new Exception("Expected an ephemeral QA port");
             var origin = new Uri("http://127.0.0.1:" + port + "/");
-            var saved = new SavedLogin(Root, origin, new string('a',32));
+            var saved = new SavedLogin(Root, origin, new string('a', 32));
             using (var first = new ClientBridge(origin))
             {
                 first.Show();
@@ -153,7 +168,8 @@ namespace Qiju
                     direct.Location = new Point(-12000, -12000);
                     direct.Show();
                     await Wait(() => direct.DialogResult == DialogResult.OK);
-                    if (direct.Address != origin) throw new Exception("Wrong setup result.");
+                    if (direct.Address != origin)
+                        throw new Exception("Wrong setup result.");
                     direct.Close();
                 }
                 using (var work = new ClientBridge(origin))
@@ -161,7 +177,8 @@ namespace Qiju
                     work.RequestManagement();
                     work.Show();
                     var view = (WebView2)work.Controls[0];
-                    if (work.Controls.Count != 1 || view.Bounds != work.ClientRectangle) throw new Exception("Unexpected footer.");
+                    if (work.Controls.Count != 1 || view.Bounds != work.ClientRectangle)
+                        throw new Exception("Unexpected footer.");
                     await Wait(() => view.CoreWebView2 != null && view.CoreWebView2.DocumentTitle == "Client bridge test");
                     await WaitUi(view, "window.filled?.kind==='house:manage-clients'");
                     await view.ExecuteScriptAsync("window.filled=null;document.getElementById('field').value='editing'");
@@ -194,9 +211,10 @@ namespace Qiju
                     work.approve = true;
                     await view.ExecuteScriptAsync(command);
                     await Wait(() => work.ChangeServer && work.IsDisposed);
-                    if (work.prompts != 2) throw new Exception("Unexpected duplicate prompt.");
+                    if (work.prompts != 2)
+                        throw new Exception("Unexpected duplicate prompt.");
                 }
-                var saved = new SavedLogin(Root, origin, new string('a',32));
+                var saved = new SavedLogin(Root, origin, new string('a', 32));
                 const string longPassword = "('栖居'.repeat(4096)+String.fromCharCode(34,39,60,62,38,92))";
                 using (var first = new ClientBridge(origin))
                 {
@@ -207,11 +225,12 @@ namespace Qiju
                     await view.ExecuteScriptAsync("if(window.qijuRemember)chrome.webview.postMessage({kind:'house:remember',phone:'18000000008',password:'SampleOnly78'})");
                     await Wait(() => saved.Read() != null);
                     if (!saved.Read().Contains("SampleOnly78") ||
-                        new SavedLogin(Root, origin, new string('b',32)).Read() != null ||
-                        new SavedLogin(Root, Origin(Foreign), new string('a',32)).Read() != null)
+                        new SavedLogin(Root, origin, new string('b', 32)).Read() != null ||
+                        new SavedLogin(Root, Origin(Foreign), new string('a', 32)).Read() != null)
                         throw new Exception("Login isolation failed");
                     var cipher = File.ReadAllBytes(Directory.GetFiles(Path.Combine(Root, "logins"))[0]);
-                    if (Encoding.UTF8.GetString(cipher).Contains("SampleOnly78")) throw new Exception("Login not encrypted");
+                    if (Encoding.UTF8.GetString(cipher).Contains("SampleOnly78"))
+                        throw new Exception("Login not encrypted");
                     first.Close();
                 }
                 using (var second = new ClientBridge(origin))
@@ -223,7 +242,8 @@ namespace Qiju
                     if (await view.ExecuteScriptAsync("window.filled?.phone==='18000000008'&&window.filled.password==='SampleOnly78'") != "true")
                         throw new Exception("Saved login not delivered");
                     await view.ExecuteScriptAsync("chrome.webview.postMessage({kind:'house:remember',phone:'18000000008',password:" + longPassword + "})");
-                    await Wait(() => {
+                    await Wait(() =>
+                    {
                         string record = saved.Read();
                         return record != null && record.Length > 8192;
                     });
@@ -245,7 +265,8 @@ namespace Qiju
                     setup.Location = new Point(-12000, -12000);
                     setup.Show();
                     await Wait(() => setup.Opacity == 1 && setup.Visible && setup.ShowInTaskbar);
-                    if (setup.DialogResult == DialogResult.OK) throw new Exception("Rejected service opened a workspace.");
+                    if (setup.DialogResult == DialogResult.OK)
+                        throw new Exception("Rejected service opened a workspace.");
                     setup.Close();
                 }
                 using (var work = new ClientBridge(origin))

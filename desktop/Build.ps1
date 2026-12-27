@@ -145,7 +145,8 @@ if ($UpgradeSample) {
 $Lib = Join-Path $Sdk 'lib\net462'
 $Core = Join-Path $Lib 'Microsoft.Web.WebView2.Core.dll'
 $Forms = Join-Path $Lib 'Microsoft.Web.WebView2.WinForms.dll'
-& $Compiler @Common '/reference:System.IO.Compression.dll' "/resource:$PublicFile,Qiju.Publisher" "/resource:$BuildFile,Qiju.Build" "/win32icon:$ClientIcon" "/resource:$Cache\Qiju.png,Qiju.Header.png" "/reference:$Core" "/reference:$Forms" "/out:$ClientDir\栖居管理系统.exe" "$PSScriptRoot\Shortcut.cs" "$PSScriptRoot\Common.cs" "$PSScriptRoot\Discovery.cs" "$PSScriptRoot\ServerChoice.cs" "$PSScriptRoot\ClientUpdate.cs" "$PSScriptRoot\SavedLogin.cs" "$PSScriptRoot\ClientFleet.cs" "$PSScriptRoot\ClientInstance.cs" "$PSScriptRoot\Client.cs"
+$ClientSources = & "$PSScriptRoot\ClientSources.ps1"
+& $Compiler @Common '/reference:System.IO.Compression.dll' "/resource:$PublicFile,Qiju.Publisher" "/resource:$BuildFile,Qiju.Build" "/win32icon:$ClientIcon" "/resource:$Cache\Qiju.png,Qiju.Header.png" "/reference:$Core" "/reference:$Forms" "/out:$ClientDir\栖居管理系统.exe" @ClientSources
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居管理系统.exe.' }
 Copy-Item -LiteralPath $Core,$Forms,"$Sdk\runtimes\win-x64\native\WebView2Loader.dll" -Destination $ClientDir -Force
 Copy-Item -LiteralPath "$Sdk\LICENSE.txt" -Destination "$ClientDir\WebView2-LICENSE.txt" -Force

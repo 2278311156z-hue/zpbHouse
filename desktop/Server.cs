@@ -28,14 +28,22 @@ namespace Qiju
             bool created;
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Qiju.HouseServer.9280", out created))
             {
-                if (!created) { signal.Set(); return; }
+                if (!created)
+                {
+                    signal.Set();
+                    return;
+                }
                 using (var form = new Server(args.Length == 1 && args[0] == Autostart))
                 {
                     var wait = ThreadPool.RegisterWaitForSingleObject(signal, delegate
                     {
-                        if (form.IsHandleCreated && !form.IsDisposed) form.BeginInvoke((Action)form.Restore);
+                        if (form.IsHandleCreated && !form.IsDisposed)
+                            form.BeginInvoke((Action)form.Restore);
                     }, null, Timeout.Infinite, false);
-                    try { Application.Run(form); }
+                    try
+                    {
+                        Application.Run(form);
+                    }
                     finally { wait.Unregister(null); }
                 }
             }
@@ -65,7 +73,11 @@ namespace Qiju
             Ui.Text(this, "员工客户端", 27, 290, 88, 38, 14, false, Ui.Muted);
             copyClient = Ui.Action(this, "复制下载链接", 117, 291, 138, 34, true, delegate
             {
-                try { Clipboard.SetText(lan.Text + "client"); copyClient.Text = "已复制链接"; }
+                try
+                {
+                    Clipboard.SetText(lan.Text + "client");
+                    copyClient.Text = "已复制链接";
+                }
                 catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
             });
             manageClients = Ui.Action(this, "客户端版本管理", 268, 291, 166, 34, false, OpenClient);
@@ -78,15 +90,24 @@ namespace Qiju
             ConfigureStartup();
             Ui.Text(this, "关闭此窗口后服务继续运行。HTTP 仅限可信局域网使用。", 27, footerTop, 529, 28, 13, false, Ui.Muted);
             toggle = Ui.Action(this, "停止服务", 28, buttonTop, 141, 42, false, Toggle);
-            Ui.Action(this, "收起到托盘", 264, buttonTop, 127, 42, false, delegate { ToTray(false); });
+            Ui.Action(this, "收起到托盘", 264, buttonTop, 127, 42, false, delegate
+            {
+                ToTray(false);
+            });
             enter = Ui.Action(this, "打开客户端", 401, buttonTop, 154, 42, true, OpenClient);
             manageClients.Enabled = copyClient.Enabled = copy.Enabled = enter.Enabled = false;
 
             var menu = new ContextMenuStrip();
-            menu.Items.Add("打开服务端", null, delegate { Restore(); });
+            menu.Items.Add("打开服务端", null, delegate
+            {
+                Restore();
+            });
             WireEvents(menu, quiet);
             tray = new NotifyIcon { Icon = Icon, Text = "栖居管理服务端", ContextMenuStrip = menu, Visible = true };
-            tray.DoubleClick += delegate { Restore(); };
+            tray.DoubleClick += delegate
+            {
+                Restore();
+            };
             FormClosed += delegate
             {
                 timer.Dispose();
@@ -96,11 +117,15 @@ namespace Qiju
             };
         }
 
-        void Separator(int top) { Ui.At(this, new Panel { BackColor = Ui.Line }, 28, top, 528, 1); }
+        void Separator(int top)
+        {
+            Ui.At(this, new Panel { BackColor = Ui.Line }, 28, top, 528, 1);
+        }
         void ToTray(bool explain)
         {
             Hide();
-            if (explain) tray.ShowBalloonTip(2400, Text, "双击托盘图标恢复窗口，右键可停止服务并退出。", ToolTipIcon.Info);
+            if (explain)
+                tray.ShowBalloonTip(2400, Text, "双击托盘图标恢复窗口，右键可停止服务并退出。", ToolTipIcon.Info);
         }
 
         void Restore()
@@ -125,7 +150,11 @@ namespace Qiju
 
         void Copy(object sender, EventArgs args)
         {
-            try { Clipboard.SetText(lan.Text); copy.Text = "已复制"; }
+            try
+            {
+                Clipboard.SetText(lan.Text);
+                copy.Text = "已复制";
+            }
             catch { MessageBox.Show(this, "剪贴板暂时不可用，请手动输入内网地址。", Text); }
         }
 
@@ -134,8 +163,10 @@ namespace Qiju
             try
             {
                 var app = Path.Combine(root, "client", "栖居管理系统.exe");
-                if (File.Exists(app)) Process.Start(app, Endpoint.Local + (sender == manageClients ? " --clients" : ""));
-                else Process.Start(new ProcessStartInfo(Endpoint.Local) { UseShellExecute = true });
+                if (File.Exists(app))
+                    Process.Start(app, Endpoint.Local + (sender == manageClients ? " --clients" : ""));
+                else
+                    Process.Start(new ProcessStartInfo(Endpoint.Local) { UseShellExecute = true });
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
         }
@@ -148,38 +179,55 @@ namespace Qiju
 
         void SetStatus(string text, string info, Color color)
         {
-            if (status.Text != text) status.Text = text;
-            if (status.ForeColor != color) status.ForeColor = color;
-            if (hint.Text != info) hint.Text = info;
+            if (status.Text != text)
+                status.Text = text;
+            if (status.ForeColor != color)
+                status.ForeColor = color;
+            if (hint.Text != info)
+                hint.Text = info;
             string tooltip = "栖居 · " + text;
-            if (tray.Text != tooltip) tray.Text = tooltip;
+            if (tray.Text != tooltip)
+                tray.Text = tooltip;
         }
 
         void ApplyHealth(Endpoint.State state)
         {
             string ip = state.lan;
-            if (ip == "localhost" || ip == "127.0.0.1") ip = null;
+            if (ip == "localhost" || ip == "127.0.0.1")
+                ip = null;
             bool network = !String.IsNullOrWhiteSpace(ip);
             bool setup = state.setup == true;
             string address = network ? Endpoint.Parse(ip).AbsoluteUri : "无可用内网地址，仅本机可用";
             string licenseText = setup ? "待初始化" : state.status == "ACTIVE" ? "软件已授权"
                 : state.status == "UNLICENSED" ? "待激活" : state.status == "EXPIRED" ? "授权已过期" : "请检查授权";
             // No invalidation or tray update for an unchanged heartbeat.
-            if (lan.Text != address) { lan.Text = address; copy.Text = "复制地址"; copyClient.Text = "复制下载链接"; }
+            if (lan.Text != address)
+            {
+                lan.Text = address;
+                copy.Text = "复制地址";
+                copyClient.Text = "复制下载链接";
+            }
             // Display the same network interface used for LAN clients. Local initialization still uses loopback.
             string displayIp = network ? ip : "未检测到可用内网 IP";
-            if (localAddress.Text != displayIp) localAddress.Text = displayIp;
+            if (localAddress.Text != displayIp)
+                localAddress.Text = displayIp;
             bool canShare = network && state.clientBuild > 0;
-            if (manageClients.Enabled != (!setup && state.status == "ACTIVE")) manageClients.Enabled = !setup && state.status == "ACTIVE";
-            if (copyClient.Enabled != canShare) copyClient.Enabled = canShare;
-            if (copy.Enabled != network) copy.Enabled = network;
-            if (!enter.Enabled) enter.Enabled = true;
-            if (license.Text != licenseText) license.Text = licenseText;
+            if (manageClients.Enabled != (!setup && state.status == "ACTIVE"))
+                manageClients.Enabled = !setup && state.status == "ACTIVE";
+            if (copyClient.Enabled != canShare)
+                copyClient.Enabled = canShare;
+            if (copy.Enabled != network)
+                copy.Enabled = network;
+            if (!enter.Enabled)
+                enter.Enabled = true;
+            if (license.Text != licenseText)
+                license.Text = licenseText;
             SetStatus("●  服务运行中", setup ? "首次使用，请在本机打开客户端，创建管理员。"
                 : !network ? "请检查本机网络后重新启动服务。"
                 : state.discovery == true ? "同网段客户端可自动发现此服务器，也可以手动填写内网地址。"
                 : "自动发现暂不可用，请在客户端手动填写内网地址。", Ui.Success);
-            if (timer.Interval != 6000) timer.Interval = 6000;
+            if (timer.Interval != 6000)
+                timer.Interval = 6000;
         }
     }
 }

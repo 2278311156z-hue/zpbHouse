@@ -41,7 +41,10 @@ namespace Qiju
 
         bool Acquire(int timeout)
         {
-            try { return gate.WaitOne(timeout); }
+            try
+            {
+                return gate.WaitOne(timeout);
+            }
             catch (AbandonedMutexException) { return true; }
         }
 
@@ -56,13 +59,16 @@ namespace Qiju
                 if (target != IntPtr.Zero)
                 {
                     uint pid;
-                    if (GetWindowThreadProcessId(target, out pid) != 0) AllowSetForegroundWindow(pid);
-                    if (PostMessage(target, Wake, manage ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero)) return false;
+                    if (GetWindowThreadProcessId(target, out pid) != 0)
+                        AllowSetForegroundWindow(pid);
+                    if (PostMessage(target, Wake, manage ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero))
+                        return false;
                 }
                 // A concurrent first launch may still be creating the receiver, or just closing it.
                 owner = Acquire(25);
             }
-            if (!owner) return false;
+            if (!owner)
+                return false;
             CreateHandle(new CreateParams { Parent = Messages, Caption = name });
             return true;
         }
@@ -75,23 +81,32 @@ namespace Qiju
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg != Wake) { base.WndProc(ref message); return; }
+            if (message.Msg != Wake)
+            {
+                base.WndProc(ref message);
+                return;
+            }
             var form = current;
-            if (form == null || form.IsDisposed || form.Disposing) return;
+            if (form == null || form.IsDisposed || form.Disposing)
+                return;
             if (form.IsHandleCreated && form.Visible && form.Opacity > 0)
             {
                 var handle = form.Handle;
-                if (form.WindowState == FormWindowState.Minimized) ShowWindow(handle, Restore);
+                if (form.WindowState == FormWindowState.Minimized)
+                    ShowWindow(handle, Restore);
                 var popup = GetLastActivePopup(handle);
                 SetForegroundWindow(popup == IntPtr.Zero ? handle : popup);
             }
-            if (message.WParam == new IntPtr(1) && manageClients != null) manageClients();
+            if (message.WParam == new IntPtr(1) && manageClients != null)
+                manageClients();
         }
 
         public void Dispose()
         {
-            if (Handle != IntPtr.Zero) DestroyHandle();
-            if (owner) gate.ReleaseMutex();
+            if (Handle != IntPtr.Zero)
+                DestroyHandle();
+            if (owner)
+                gate.ReleaseMutex();
             gate.Dispose();
         }
     }

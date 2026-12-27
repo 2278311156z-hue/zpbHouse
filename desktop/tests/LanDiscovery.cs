@@ -21,9 +21,11 @@ namespace Qiju
                 using (var timeout = new CancellationTokenSource(9000))
                 {
                     var found = ServerChoice.Find(Discovery.FindIncludingLocalAsync,
-                        (uri, ms) => {
+                        (uri, ms) =>
+                        {
                             // Ignore all other hosts. Do not use a loopback session for the LAN result.
-                            if (uri != lan) throw new IOException("Not the local LAN interface.");
+                            if (uri != lan)
+                                throw new IOException("Not the local LAN interface.");
                             return Endpoint.Probe(uri, ms);
                         }, timeout.Token).GetAwaiter().GetResult();
                     if (found.Length != 1 || found[0].Address != lan || found[0].InstanceId != state.instanceId)

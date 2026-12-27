@@ -41,34 +41,36 @@ class Smoke
         var start = DateTime.UtcNow;
         while (!condition())
         {
-            if ((DateTime.UtcNow - start).TotalSeconds > 25) throw new Exception(message);
+            if ((DateTime.UtcNow - start).TotalSeconds > 25)
+                throw new Exception(message);
             await Task.Delay(120);
         }
     }
 
     static async Task Check(Form server)
     {
-        var data = Path.Combine(Root,"模拟 目录");
+        var data = Path.Combine(Root, "模拟 目录");
         var client = @"client\栖居管理系统.exe";
         try
         {
             await WaitUntil(() => Get(server, "enter").Enabled, "Server did not become healthy.");
             Snapshot(server, "server");
-            if (!File.Exists(Path.Combine(data, "house.db"))) throw new Exception("Wrong data location.");
+            if (!File.Exists(Path.Combine(data, "house.db")))
+                throw new Exception("Wrong data location.");
             var target = new Uri("http://127.0.0.1:9280/");
             using (var connect = NewWindow(client, "Connect", target.AbsoluteUri, false, false))
             {
                 connect.Show();
                 Snapshot(connect, "client");
-                ((Button)Get(connect,"probe")).PerformClick();
-                await WaitUntil(() => Get(connect,"hint").Text.Contains("连接成功"), "Connection test failed.");
-                ((Button)Get(connect,"submit")).PerformClick();
+                ((Button)Get(connect, "probe")).PerformClick();
+                await WaitUntil(() => Get(connect, "hint").Text.Contains("连接成功"), "Connection test failed.");
+                ((Button)Get(connect, "submit")).PerformClick();
                 await WaitUntil(() => connect.DialogResult == DialogResult.OK, "Connection failed.");
                 connect.Close();
             }
             var assembly = Assembly.LoadFrom(Path.Combine(Root, client));
             var native = assembly.GetType("Qiju.Client");
-            native.GetField("Data", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, Path.Combine(Root,"web"));
+            native.GetField("Data", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, Path.Combine(Root, "web"));
             using (var work = NewWindow(client, "Workspace", target, false, true, null, 0L))
             {
                 work.Show();
@@ -78,11 +80,12 @@ class Smoke
                     throw new Exception("Unexpected native toolbar or margins.");
                 var title = await (Task<string>)web.GetType().GetMethod("ExecuteScriptAsync", new Type[] { typeof(string) })
                     .Invoke(web, new object[] { "document.title" });
-                if (title != "\"Local smoke test\"") throw new Exception("Unexpected document " + title);
+                if (title != "\"Local smoke test\"")
+                    throw new Exception("Unexpected document " + title);
                 work.Close();
             }
             server.GetType().GetMethod("StopWorker", Internal).Invoke(server, null);
-            await WaitUntil(() => Get(server,"status").Text.Contains("服务已停止"),"Service did not stop.");
+            await WaitUntil(() => Get(server, "status").Text.Contains("服务已停止"), "Service did not stop.");
             var log = File.ReadAllText(Path.Combine(data, "server.log"));
             if (log.IndexOf("Graceful shutdown complete", StringComparison.OrdinalIgnoreCase) < 0)
                 throw new Exception("No successful shutdown in log.");

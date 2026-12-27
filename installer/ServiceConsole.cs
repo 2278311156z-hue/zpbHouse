@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace Qiju
 {
-    // The installed console observes SCM. Closing it must never stop the background service.
+    // 安装版控制台只监控 Windows 服务，关闭窗口不会停止后台服务。
     sealed partial class Server
     {
         const string ServiceName = "QijuHouseServer";
@@ -28,10 +28,24 @@ namespace Qiju
 
         static void Indicator(Label label, bool? enabled, string on, string off, string unknown)
         {
-            string text = "●  " + (enabled == true ? on : enabled == false ? off : unknown);
-            var color = enabled == true ? Ui.Success : enabled == false ? Ui.Alert : Ui.Muted;
-            if (label.Text != text) label.Text = text;
-            if (label.ForeColor != color) label.ForeColor = color;
+            if (!enabled.HasValue)
+            {
+                SetIndicator(label, unknown, Ui.Muted);
+                return;
+            }
+            if (enabled.Value)
+                SetIndicator(label, on, Ui.Success);
+            else
+                SetIndicator(label, off, Ui.Alert);
+        }
+
+        static void SetIndicator(Label label, string message, System.Drawing.Color color)
+        {
+            string text = "●  " + message;
+            if (label.Text != text)
+                label.Text = text;
+            if (label.ForeColor != color)
+                label.ForeColor = color;
         }
 
         void ShowPolicies(bool? startup, bool? recovery)
@@ -40,41 +54,57 @@ namespace Qiju
             Indicator(recoveryState, recovery, "异常自动恢复", "异常恢复未启用", "异常恢复未确认");
         }
 
-        void ShowSleep(bool healthy, bool stopped = false)
+        void ShowPowerStatus()
         {
-            bool? ac = healthy ? ServicePower.OnMains() : null;
-            string idle = stopped ? "防睡眠已暂停" : ac == false ? "电池供电 · 可睡眠" : "防睡眠未确认";
-            Indicator(sleepState, ac == true ? ServiceStatus.SleepBlocked() : null,
-                "接电防睡眠", "防睡眠未生效", idle);
+            // 电池供电时允许系统睡眠，只有确认接电后才检查服务是否持有防睡眠请求。
+            bool? onMains = ServicePower.OnMains();
+            if (onMains == true)
+                Indicator(sleepState, ServiceStatus.SleepBlocked(), "接电防睡眠", "防睡眠未生效", "防睡眠未确认");
+            else
+                SetIndicator(sleepState, onMains == false ? "电池供电 · 可睡眠" : "防睡眠未确认", Ui.Muted);
         }
 
         void WireEvents(ContextMenuStrip menu, bool quiet)
         {
-            menu.Items.Add("退出控制台（服务继续运行）", null, delegate { Close(); });
+            menu.Items.Add("退出控制台（服务继续运行）", null, delegate
+            {
+                Close();
+            });
             timer.Tick += ProbeService;
-            Shown += delegate { timer.Start(); ProbeService(this, EventArgs.Empty); };
+            Shown += delegate
+            {
+                timer.Start();
+                ProbeService(this, EventArgs.Empty);
+            };
         }
 
         void Toggle(object sender, EventArgs args)
         {
-            if (toggle.Text == "启动服务") ChangeService("start " + ServiceName);
-            else if (ConfirmStop()) ChangeService("stop " + ServiceName);
+            if (toggle.Text == "启动服务")
+                ChangeService("start " + ServiceName);
+            else if (ConfirmStop())
+                ChangeService("stop " + ServiceName);
         }
 
-        // Only the OS service control operation requests elevation. The desktop client stays non-elevated.
+        // 仅启动和停止服务时提升 sc.exe 权限，客户端仍以普通用户运行。
         async void ChangeService(string command)
         {
-            if (changing) return;
+            if (changing)
+                return;
             changing = true;
             toggle.Enabled = false;
             try
             {
-                using (var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), command) {
-                    UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                using (var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), command)
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
                 }))
                 {
-                    await Task.Run(() => p.WaitForExit());
-                    if (p.ExitCode != 0) throw new InvalidOperationException("Windows 服务操作失败，错误码 " + p.ExitCode + "。请检查管理员权限和服务状态。");
+                    await Task.Run(() => process.WaitForExit());
+                    if (process.ExitCode != 0)
+                        throw new InvalidOperationException("Windows 服务操作失败，错误码 " + process.ExitCode + "。请检查管理员权限和服务状态。");
                 }
             }
             catch (Win32Exception ex) { if (ex.NativeErrorCode != 1223) MessageBox.Show(this, ex.Message, Text); }
@@ -82,7 +112,11 @@ namespace Qiju
             finally
             {
                 changing = false;
-                if (!IsDisposed) { timer.Interval = 650; ProbeService(this, EventArgs.Empty); }
+                if (!IsDisposed)
+                {
+                    timer.Interval = 650;
+                    ProbeService(this, EventArgs.Empty);
+                }
             }
         }
 
@@ -96,7 +130,8 @@ namespace Qiju
 
         async void ProbeService(object sender, EventArgs args)
         {
-            if (probing || changing || IsDisposed) return;
+            if (probing || changing || IsDisposed)
+                return;
             probing = true;
             try
             {
@@ -106,52 +141,76 @@ namespace Qiju
                     state = service.Status;
                     ShowPolicies(ServiceStatus.AutoStart(service), ServiceStatus.Recovery(ServiceName));
                 }
-                bool stopped = state == ServiceControllerStatus.Stopped;
-                bool running = state == ServiceControllerStatus.Running;
-                toggle.Text = stopped ? "启动服务" : "停止服务";
-                toggle.Enabled = stopped || running;
-                if (!running)
-                {
-                    ShowSleep(false, stopped);
-                    timer.Interval = stopped ? 2500 : 650;
-                    started = DateTime.MinValue;
-                    retrying = false;
-                    if (stopped) Unavailable("服务已停止", "点击“启动服务”恢复访问。若启动失败，请查看数据目录中的 server.log。", true);
-                    else if (state == ServiceControllerStatus.StopPending)
-                        Unavailable("正在停止", "正在关闭数据库，请稍候。", false);
-                    else Unavailable("正在启动", "正在等待后台服务就绪。", false);
+                if (!ShowServiceState(state))
                     return;
-                }
-                if (started == DateTime.MinValue) started = DateTime.Now;
-                try
-                {
-                    var health = await Endpoint.Probe(new Uri(Endpoint.Local), 1800, probeCookies);
-                    if (IsDisposed || changing) return;
-                    if (health.demo == true) throw new InvalidDataException("检测到演示服务，请核对端口。");
-                    retrying = false;
-                    ApplyHealth(health);
-                    ShowSleep(true);
-                }
-                catch (Exception ex)
-                {
-                    if (IsDisposed || changing) return;
-                    ShowSleep(false);
-                    timer.Interval = 1000;
-                    if (enter.Enabled && !retrying) { retrying = true; return; }
-                    if (enter.Enabled || (DateTime.Now - started).TotalSeconds > 45)
-                        Unavailable("连接异常", ex.Message, true);
-                }
+                await ProbeApplication();
             }
             catch (Exception)
             {
-                if (IsDisposed) return;
+                if (IsDisposed)
+                    return;
                 ShowPolicies(null, null);
-                ShowSleep(false);
+                SetIndicator(sleepState, "防睡眠未确认", Ui.Muted);
                 timer.Interval = 4000;
                 toggle.Enabled = false;
                 Unavailable("无法读取服务", "请检查 Windows 服务“栖居管理服务端”，或重新运行安装程序进行修复。", true);
             }
             finally { probing = false; }
+        }
+
+        // Windows 服务已运行只表示进程已启动，房管接口仍可能正在初始化。
+        bool ShowServiceState(ServiceControllerStatus state)
+        {
+            bool stopped = state == ServiceControllerStatus.Stopped;
+            bool running = state == ServiceControllerStatus.Running;
+            toggle.Text = stopped ? "启动服务" : "停止服务";
+            toggle.Enabled = stopped || running;
+            if (running)
+                return true;
+
+            SetIndicator(sleepState, stopped ? "防睡眠已暂停" : "防睡眠未确认", Ui.Muted);
+            timer.Interval = stopped ? 2500 : 650;
+            started = DateTime.MinValue;
+            retrying = false;
+            if (stopped)
+                Unavailable("服务已停止", "点击“启动服务”恢复访问。若启动失败，请查看数据目录中的 server.log。", true);
+            else if (state == ServiceControllerStatus.StopPending)
+                Unavailable("正在停止", "正在关闭数据库，请稍候。", false);
+            else
+                Unavailable("正在启动", "正在等待后台服务就绪。", false);
+            return false;
+        }
+
+        async Task ProbeApplication()
+        {
+            if (started == DateTime.MinValue)
+                started = DateTime.Now;
+            try
+            {
+                var health = await Endpoint.Probe(new Uri(Endpoint.Local), 1800, probeCookies);
+                if (IsDisposed || changing)
+                    return;
+                if (health.demo == true)
+                    throw new InvalidDataException("检测到演示服务，请核对端口。");
+                retrying = false;
+                ApplyHealth(health);
+                ShowPowerStatus();
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || changing)
+                    return;
+                SetIndicator(sleepState, "防睡眠未确认", Ui.Muted);
+                timer.Interval = 1000;
+                // 运行中首次超时先重试，启动中则允许后台进行数据库初始化。
+                if (enter.Enabled && !retrying)
+                {
+                    retrying = true;
+                    return;
+                }
+                if (enter.Enabled || (DateTime.Now - started).TotalSeconds > 45)
+                    Unavailable("连接异常", ex.Message, true);
+            }
         }
     }
 }

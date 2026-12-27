@@ -15,8 +15,14 @@ namespace Qiju
     // arguments stay under native client control. The heartbeat uses a dedicated anonymous session.
     internal sealed class ClientPolicy
     {
-        public long build { get; set; }
-        public bool force { get; set; }
+        public long build
+        {
+            get; set;
+        }
+        public bool force
+        {
+            get; set;
+        }
     }
 
     internal sealed class ClientHeartbeat
@@ -57,7 +63,8 @@ namespace Qiju
                 if (info.Exists && info.Length < 128)
                 {
                     string text = File.ReadAllText(file).Trim();
-                    if (ServerChoice.ValidId(text)) seed = text;
+                    if (ServerChoice.ValidId(text))
+                        seed = text;
                 }
             }
             catch (IOException) { }
@@ -70,7 +77,13 @@ namespace Qiju
         ClientPolicy Report(string state)
         {
             var json = new JavaScriptSerializer { MaxJsonLength = 2048 };
-            var data = Encoding.UTF8.GetBytes(json.Serialize(new { id = device, name = Environment.MachineName, build, state }));
+            var data = Encoding.UTF8.GetBytes(json.Serialize(new
+            {
+                id = device,
+                name = Environment.MachineName,
+                build,
+                state
+            }));
             var request = WebRequest.CreateHttp(new Uri(origin, "/api/client-release/heartbeat"));
             request.Method = "POST";
             request.AllowAutoRedirect = false;
@@ -83,22 +96,27 @@ namespace Qiju
             request.ContentLength = data.Length;
             try
             {
-                using (var stream = request.GetRequestStream()) stream.Write(data, 0, data.Length);
+                using (var stream = request.GetRequestStream())
+                    stream.Write(data, 0, data.Length);
                 using (var res = (HttpWebResponse)request.GetResponse())
                 using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
                 {
-                    if (res.StatusCode != HttpStatusCode.OK) throw new InvalidDataException();
+                    if (res.StatusCode != HttpStatusCode.OK)
+                        throw new InvalidDataException();
                     var buffer = new char[2048];
                     int n = reader.ReadBlock(buffer, 0, buffer.Length);
-                    if (n == buffer.Length) throw new InvalidDataException();
+                    if (n == buffer.Length)
+                        throw new InvalidDataException();
                     var policy = json.Deserialize<ClientPolicy>(new string(buffer, 0, n));
-                    if (policy == null || policy.build < 0) throw new InvalidDataException();
+                    if (policy == null || policy.build < 0)
+                        throw new InvalidDataException();
                     return policy;
                 }
             }
             catch (WebException ex)
             {
-                if (ex.Response != null) ex.Response.Dispose();
+                if (ex.Response != null)
+                    ex.Response.Dispose();
                 throw;
             }
         }
@@ -130,15 +148,35 @@ namespace Qiju
         readonly long current;
         readonly Func<long> now;
         long deadline;
-        internal long Target { get; private set; }
-        internal bool Required { get { return Target != 0; } }
-        internal int Seconds { get { return (int)Math.Max(0, (deadline - now() + 999) / 1000); } }
-        internal UpdatePlan(long current, Func<long> now) { this.current = current; this.now = now; }
+        internal long Target
+        {
+            get; private set;
+        }
+        internal bool Required
+        {
+            get
+            {
+                return Target != 0;
+            }
+        }
+        internal int Seconds
+        {
+            get
+            {
+                return (int)Math.Max(0, (deadline - now() + 999) / 1000);
+            }
+        }
+        internal UpdatePlan(long current, Func<long> now)
+        {
+            this.current = current;
+            this.now = now;
+        }
 
         internal bool Apply(ClientPolicy policy)
         {
             long target = policy.force && policy.build > current ? policy.build : 0;
-            if (target == Target) return false;
+            if (target == Target)
+                return false;
             Target = target;
             deadline = target == 0 ? 0 : now() + GraceSeconds * 1000L;
             return true;
@@ -166,8 +204,20 @@ namespace Qiju
         long reportedBuild = -1;
         bool reportedForce;
 
-        bool Leaving { get { return IsDisposed || Disposing || ChangeServer || !IsHandleCreated; } }
-        bool Required { get { return plan != null && plan.Required; } }
+        bool Leaving
+        {
+            get
+            {
+                return IsDisposed || Disposing || ChangeServer || !IsHandleCreated;
+            }
+        }
+        bool Required
+        {
+            get
+            {
+                return plan != null && plan.Required;
+            }
+        }
 
         protected void EnableUpdates(string instance, long initialTarget)
         {
@@ -181,9 +231,20 @@ namespace Qiju
                 progress = "countdown";
             }
             pulse = new Timer { Interval = 400 };
-            pulse.Tick += delegate { TickPolicy(); };
-            Shown += delegate { pulse.Start(); TickPolicy(); };
-            FormClosed += delegate { pulse.Stop(); pulse.Dispose(); };
+            pulse.Tick += delegate
+            {
+                TickPolicy();
+            };
+            Shown += delegate
+            {
+                pulse.Start();
+                TickPolicy();
+            };
+            FormClosed += delegate
+            {
+                pulse.Stop();
+                pulse.Dispose();
+            };
         }
 
         void CreateNotice()
@@ -191,34 +252,49 @@ namespace Qiju
             notice = new Panel { Dock = DockStyle.Top, Height = Ui.D(66), BackColor = Color.FromArgb(255, 246, 224) };
             countdown = Ui.Text(notice, "", 24, 6, 510, 27, 15, true, Color.FromArgb(143, 63, 7));
             instruction = Ui.Text(notice, "", 24, 32, 520, 25, 13, false, Color.FromArgb(127, 80, 30));
-            updateNow = Ui.Action(notice, "立即更新", 0, 14, 112, 38, true, delegate {
-                if (!Required || finishing) return;
+            updateNow = Ui.Action(notice, "立即更新", 0, 14, 112, 38, true, delegate
+            {
+                if (!Required || finishing)
+                    return;
                 retryAt = 0;
                 restartNow = true;
                 TickPolicy();
             });
-            notice.Resize += delegate { updateNow.Left = notice.Width - Ui.D(136); };
+            notice.Resize += delegate
+            {
+                updateNow.Left = notice.Width - Ui.D(136);
+            };
             Controls.Add(notice);
             notice.SendToBack();
             updateNow.Left = notice.Width - Ui.D(136);
         }
 
-        static void LabelText(Control label, string value) { if (label.Text != value) label.Text = value; }
+        static void LabelText(Control label, string value)
+        {
+            if (label.Text != value)
+                label.Text = value;
+        }
 
         void RenderNotice()
         {
-            if (Leaving) return;
+            if (Leaving)
+                return;
             if (!Required)
             {
-                if (notice != null) notice.Visible = false;
-                if (!view.Enabled) view.Enabled = true;
+                if (notice != null)
+                    notice.Visible = false;
+                if (!view.Enabled)
+                    view.Enabled = true;
                 return;
             }
-            if (notice == null) CreateNotice();
-            if (!notice.Visible) notice.Visible = true;
+            if (notice == null)
+                CreateNotice();
+            if (!notice.Visible)
+                notice.Visible = true;
             int seconds = plan.Seconds;
             bool block = lockAtStartup || seconds == 0 || finishing;
-            if (view.Enabled == block) view.Enabled = !block;
+            if (view.Enabled == block)
+                view.Enabled = !block;
             string title = "管理员要求更新客户端  ·  " + (seconds == 0 ? "正在更新" : seconds + " 秒后自动重启");
             string hint = lockAtStartup ? "请先完成更新，重启后即可登录。" : "请尽快保存正在编辑的内容，更新后需要重新登录。";
             if (failed)
@@ -226,7 +302,11 @@ namespace Qiju
                 title = "更新未完成  ·  " + (seconds > 0 ? "请及时保存工作" : "正在等待重试");
                 hint = "原程序已保留，请检查连接或联系管理员。客户端将自动重试。";
             }
-            if (finishing) { title = "正在安装并重启客户端"; hint = "已验证发布签名，请稍候。"; }
+            if (finishing)
+            {
+                title = "正在安装并重启客户端";
+                hint = "已验证发布签名，请稍候。";
+            }
             LabelText(countdown, title);
             LabelText(instruction, hint);
             LabelText(updateNow, failed ? "重新尝试" : restartNow || finishing ? "更新中…" : "立即更新");
@@ -241,18 +321,26 @@ namespace Qiju
                 retryAt = 0;
                 prepared = null;
                 progress = Required ? "countdown" : "idle";
-                if (!Required) lockAtStartup = false;
-                else if (updatePrompt != null) updatePrompt.DialogResult = DialogResult.Cancel;
+                if (!Required)
+                    lockAtStartup = false;
+                else if (updatePrompt != null)
+                    updatePrompt.DialogResult = DialogResult.Cancel;
                 RenderNotice();
             }
-            else if (!Required && lockAtStartup) lockAtStartup = false;
+            else if (!Required && lockAtStartup)
+                lockAtStartup = false;
             if (ready && (reportedBuild != policy.build || reportedForce != policy.force) && !Leaving)
             {
                 var browser = view.CoreWebView2;
                 if (browser != null && AtServer(browser.Source))
                 {
                     browser.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
-                        new { kind = "house:policy", clientBuild = policy.build, clientForce = policy.force }));
+                        new
+                        {
+                            kind = "house:policy",
+                            clientBuild = policy.build,
+                            clientForce = policy.force
+                        }));
                     reportedBuild = policy.build;
                     reportedForce = policy.force;
                 }
@@ -264,42 +352,55 @@ namespace Qiju
             progress = state;
             nextReport = elapsed.ElapsedMilliseconds + 12000;
             var result = await heartbeat.Send(state);
-            if (!Leaving) ApplyPolicy(result);
+            if (!Leaving)
+                ApplyPolicy(result);
             return result;
         }
 
         async void TickPolicy()
         {
-            if (Leaving || finishing || plan == null) return;
-            if (Required) RenderNotice();
-            if (running || (prompting && updatePrompt == null)) return;
+            if (Leaving || finishing || plan == null)
+                return;
+            if (Required)
+                RenderNotice();
+            if (running || (prompting && updatePrompt == null))
+                return;
             running = true;
             try
             {
-                if (elapsed.ElapsedMilliseconds >= nextReport) await Report(progress);
-                if (Leaving || !Required || elapsed.ElapsedMilliseconds < retryAt || prompting) return;
+                if (elapsed.ElapsedMilliseconds >= nextReport)
+                    await Report(progress);
+                if (Leaving || !Required || elapsed.ElapsedMilliseconds < retryAt || prompting)
+                    return;
                 if (!plan.Matches(prepared))
                 {
                     await Report("downloading");
-                    if (Leaving || !Required) return;
+                    if (Leaving || !Required)
+                        return;
                     prepared = await Task.Run(() => ClientUpdate.Download(origin));
-                    if (Leaving) return;
+                    if (Leaving)
+                        return;
                     await Report("countdown");
-                    if (Leaving || !Required) return;
-                    if (!plan.Matches(prepared)) throw new InvalidDataException();
+                    if (Leaving || !Required)
+                        return;
+                    if (!plan.Matches(prepared))
+                        throw new InvalidDataException();
                     failed = false;
                 }
-                if (!restartNow && plan.Seconds > 0) return;
+                if (!restartNow && plan.Seconds > 0)
+                    return;
                 // A local administrator may have switched back to ordinary mode during the countdown.
                 await Report("installing");
-                if (Leaving || !plan.Matches(prepared) || prompting) return;
+                if (Leaving || !plan.Matches(prepared) || prompting)
+                    return;
                 finishing = true;
                 RenderNotice();
                 await InstallAndRestart(prepared);
             }
             catch (Exception)
             {
-                if (Leaving) return;
+                if (Leaving)
+                    return;
                 if (Required)
                 {
                     failed = true;
@@ -310,7 +411,8 @@ namespace Qiju
                     nextReport = elapsed.ElapsedMilliseconds + 3000;
                     RenderNotice();
                 }
-                else nextReport = elapsed.ElapsedMilliseconds + 5000;
+                else
+                    nextReport = elapsed.ElapsedMilliseconds + 5000;
             }
             finally { running = false; }
         }
@@ -319,13 +421,19 @@ namespace Qiju
         {
             var root = Path.Combine(dataFolder, "versions");
             await Task.Run(() => update.Install(root, ClientUpdate.Current));
-            if (Leaving) return;
+            if (Leaving)
+                return;
             if (heartbeat != null)
             {
                 progress = "restarting";
-                try { await heartbeat.Send(progress); } catch (Exception) { }
+                try
+                {
+                    await heartbeat.Send(progress);
+                }
+                catch (Exception) { }
             }
-            if (Leaving) return;
+            if (Leaving)
+                return;
             RestartClient(update, root);
         }
 

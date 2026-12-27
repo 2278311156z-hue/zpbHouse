@@ -27,17 +27,32 @@ namespace Qiju
             ShowInTaskbar = false;
         }
 
-        protected override bool ShowWithoutActivation { get { return true; } }
-        protected override bool RetryLoad() { failures++; return false; }
-        protected override bool ConfirmChange() { return false; }
+        protected override bool ShowWithoutActivation
+        {
+            get
+            {
+                return true;
+            }
+        }
+        protected override bool RetryLoad()
+        {
+            failures++;
+            return false;
+        }
+        protected override bool ConfirmChange()
+        {
+            return false;
+        }
 
         static async Task WaitFor(WebView2 view, string condition)
         {
             var timer = Stopwatch.StartNew();
             while (timer.ElapsedMilliseconds < 13000)
             {
-                if (view.IsDisposed) throw new InvalidOperationException("Preview closed.");
-                if (view.CoreWebView2 != null && await view.ExecuteScriptAsync(condition) == "true") return;
+                if (view.IsDisposed)
+                    throw new InvalidOperationException("Preview closed.");
+                if (view.CoreWebView2 != null && await view.ExecuteScriptAsync(condition) == "true")
+                    return;
                 await Task.Delay(120);
             }
             throw new TimeoutException("Preview was not ready.");
@@ -45,13 +60,19 @@ namespace Qiju
 
         void CountRequest(object sender, CoreWebView2WebResourceRequestedEventArgs args)
         {
-            if (!sampling) return;
+            if (!sampling)
+                return;
             var path = new Uri(args.Request.Uri).AbsolutePath;
-            if (path == "/api/session") sessions++;
-            else if (path == "/api/houses/revision") revisions++;
-            else if (path.StartsWith("/api/houses/page")) pageReads++;
-            else if (path.StartsWith("/api/photos/")) imageReads++;
-            else other++;
+            if (path == "/api/session")
+                sessions++;
+            else if (path == "/api/houses/revision")
+                revisions++;
+            else if (path.StartsWith("/api/houses/page"))
+                pageReads++;
+            else if (path.StartsWith("/api/photos/"))
+                imageReads++;
+            else
+                other++;
         }
 
         async Task Measure()
@@ -59,12 +80,24 @@ namespace Qiju
             Show();
             var view = (WebView2)Controls[0];
             await WaitFor(view, "!!document.querySelector('button.demo-entry')");
-            if (view.Source != Demo) throw new InvalidOperationException("Unexpected origin.");
+            if (view.Source != Demo)
+                throw new InvalidOperationException("Unexpected origin.");
             var browser = view.CoreWebView2;
-            browser.NavigationStarting += delegate { if (sampling) navigations++; };
-            browser.ProcessFailed += delegate { failures++; };
+            browser.NavigationStarting += delegate
+            {
+                if (sampling)
+                    navigations++;
+            };
+            browser.ProcessFailed += delegate
+            {
+                failures++;
+            };
             browser.WebResourceRequested += CountRequest;
-            view.SizeChanged += delegate { if (sampling) bounds++; };
+            view.SizeChanged += delegate
+            {
+                if (sampling)
+                    bounds++;
+            };
             await view.ExecuteScriptAsync("document.querySelector('button.demo-entry').click()");
             await WaitFor(view, "!!document.querySelector('table.houses tbody tr') && " +
                 "!document.querySelector('.houses img,.houses .thumb,.page-title .refresh')");
@@ -95,13 +128,15 @@ namespace Qiju
                         string digest = Convert.ToBase64String(hash.ComputeHash(frame));
                         if (digest != previous)
                         {
-                            if (previous != null) changes++;
+                            if (previous != null)
+                                changes++;
                             frame.Position = 0;
                             using (var image = new Bitmap(frame))
                             {
                                 // The blue application header should always be present on this fixed-size page.
                                 var color = image.GetPixel(image.Width / 2, 12);
-                                if (color.B - color.R < 60) blanks++;
+                                if (color.B - color.R < 60)
+                                    blanks++;
                             }
                             previous = digest;
                         }
@@ -119,7 +154,8 @@ namespace Qiju
                 " revisions=" + revisions + " listReads=" + pageReads + " imageReads=" + imageReads +
                 " otherRequests=" + other + " dom=" + counters);
             if (visible != "true" || frames < 20 || changes + blanks + navigations + failures + bounds + pageReads +
-                imageReads > 0) Environment.ExitCode = 1;
+                imageReads > 0)
+                Environment.ExitCode = 1;
         }
 
         static async Task Run(Form host)
@@ -133,7 +169,10 @@ namespace Qiju
                     throw new InvalidOperationException("Expected an initialized local preview.");
                 using (var test = new IdleView())
                 {
-                    try { await test.Measure(); }
+                    try
+                    {
+                        await test.Measure();
+                    }
                     finally { if (!test.IsDisposed) test.Close(); }
                 }
             }
