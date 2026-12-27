@@ -93,6 +93,49 @@
     INSERT INTO house_follows(house_id,author_id,created_at,method,subject,content,next_date,assignee_id)
     VALUES(#{houseId},#{authorId},#{createdAt},#{method},#{subject},#{content},#{nextDate},#{assigneeId})
   </insert>
+  <sql id="taskScope">
+    h.deleted=0 AND f.next_date&lt;&gt;''
+    <if test="assignee != null">AND f.assignee_id=#{assignee}</if>
+  </sql>
+
+  <sql id="taskState">
+    CASE WHEN f.done=1 THEN 'done'
+         WHEN f.next_date &lt; #{today} THEN 'overdue'
+         WHEN f.next_date = #{today} THEN 'today'
+         ELSE 'upcoming' END
+  </sql>
+
+  <select id="dueTasks" resultType="long">
+    SELECT count(*) FROM house_follows f JOIN houses h ON h.id=f.house_id
+    WHERE <include refid="taskScope"/> AND f.done=0 AND f.next_date &lt;= #{today}
+  </select>
+
+  <select id="taskCounts" resultType="io.zpb.house.dao.mapper.HouseMapper$TaskCount">
+    SELECT <include refid="taskState"/> AS state, count(*) AS total
+    FROM house_follows f JOIN houses h ON h.id=f.house_id
+    WHERE <include refid="taskScope"/> GROUP BY state
+  </select>
+
+  <select id="tasks" resultType="io.zpb.house.model.vo.FollowTasks$Item">
+    SELECT f.id, f.house_id, json_extract(h.payload,'$.district') AS district,
+           json_extract(h.payload,'$.community') AS community, <include refid="sharedName"/>,
+           json_extract(h.payload,'$.building') AS building, json_extract(h.payload,'$.unit') AS unit,
+           json_extract(h.payload,'$.room') AS room, f.next_date, u.name AS assignee_name,
+           f.subject, f.content, f.done
+    FROM house_follows f JOIN houses h ON h.id=f.house_id
+    LEFT JOIN users u ON u.id=f.assignee_id
+    WHERE <include refid="taskScope"/>
+    <choose>
+      <when test="status == 'pending'">AND f.done=0</when>
+      <otherwise>AND <include refid="taskState"/> = #{status}</otherwise>
+    </choose>
+    <choose>
+      <when test="status == 'done'">ORDER BY f.next_date DESC, f.id DESC</when>
+      <otherwise>ORDER BY f.next_date, f.id</otherwise>
+    </choose>
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
   <select id="findTask" resultType="io.zpb.house.dao.mapper.HouseMapper$Task">
     SELECT f.house_id,f.done FROM house_follows f JOIN houses h ON f.house_id=h.id
     WHERE f.id=#{followId} AND h.deleted=0 AND f.next_date&lt;&gt;''

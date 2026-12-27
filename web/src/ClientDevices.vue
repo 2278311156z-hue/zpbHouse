@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Monitor, RefreshCw, X } from '@lucide/vue'
+import { Monitor, X } from '@lucide/vue'
 import { explain, session } from './api'
 import { changeRelease, clientSnapshot } from './api/clientRelease'
 import { dateText } from './utils/format'
@@ -178,7 +178,6 @@ onBeforeUnmount(() => {
           {{ filter.name }}<span>{{ filter.items.length }}</span>
         </button>
       </div>
-      <button class="link" @click="refresh"><RefreshCw />刷新</button>
     </div>
     <p v-if="error" class="error" role="alert">
       {{ error }}<template v-if="ready"> · 当前显示上次结果</template>
@@ -238,7 +237,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <footer>
-      <small>每 5 秒刷新 · 超过 45 秒未联系视为离线。旧版客户端首次更新需手动确认。</small>
+      <small>每 5 秒自动同步 · 超过 45 秒未联系视为离线。旧版客户端首次更新需手动确认。</small>
       <small v-if="!session.local">请在服务器本机发布或更改更新方式。</small>
     </footer>
   </Modal>

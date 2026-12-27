@@ -8,6 +8,7 @@ import io.zpb.house.model.dto.LeaseRequests.Sign;
 import io.zpb.house.model.dto.LeaseRequests.VoidInput;
 import io.zpb.house.model.vo.LeaseViews.Detail;
 import io.zpb.house.model.vo.LeaseViews.Page;
+import io.zpb.house.model.vo.LeaseViews.RentStatistics;
 import io.zpb.house.model.vo.LeaseViews.Settlement;
 import io.zpb.house.service.LeaseQueries;
 import java.sql.SQLException;
@@ -39,6 +40,19 @@ public final class LeaseController {
             @RequestParam(defaultValue = "10") int size)
             throws SQLException {
         return queries.page(q, tab, page, size);
+    }
+
+    @GetMapping("/rent-statistics")
+    public RentStatistics rentStatistics(@RequestParam String period) throws SQLException {
+        return queries.rentStatistics(period);
+    }
+
+    // 兼容升级前仍打开的月度统计窗口。
+    @GetMapping(
+            value = "/rent-statistics",
+            params = {"month", "!period"})
+    public RentStatistics monthlyRentStatistics(@RequestParam String month) throws SQLException {
+        return queries.rentStatistics(month);
     }
 
     @GetMapping("/{id}")

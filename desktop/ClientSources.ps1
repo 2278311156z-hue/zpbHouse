@@ -7,6 +7,7 @@
     'Connect.cs'
     'Discovery.cs'
     'ServerChoice.cs'
+    'WebViewLoader.cs'
     'Workspace.cs'
     'Workspace.Updates.cs'
     'SavedLogin.cs'

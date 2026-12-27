@@ -10,8 +10,8 @@ using System.Threading;
 using System.Web.Script.Serialization;
 
 [assembly: System.Reflection.AssemblyCompany("栖居")]
-[assembly: System.Reflection.AssemblyProduct("栖居管理系统")]
-[assembly: System.Reflection.AssemblyTitle("栖居管理后台服务")]
+[assembly: System.Reflection.AssemblyProduct("栖居房屋管理系统")]
+[assembly: System.Reflection.AssemblyTitle("栖居房屋管理后台服务")]
 [assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 

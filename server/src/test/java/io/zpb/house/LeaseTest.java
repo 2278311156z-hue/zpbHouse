@@ -24,6 +24,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -216,6 +217,110 @@ final class LeaseTest {
         assertEquals(8, api.detail(1).lease().version());
         store.toggleDeleted(1, false);
         assertEquals("已结束", api.detail(1).lease().state());
+    }
+
+    @Test
+    void monthlyRentSeparatesBillingPeriodsFromCashAndSkipsVoidsAndDeposits() throws Exception {
+        var first = LocalDate.of(2024, 1, 31);
+        var detail = api.sign(sign(first, LocalDate.of(2024, 4, 9)));
+        var receiptDate = "2024-02-29";
+        api.receive(1, new LeaseRequests.Receipt(1, "租金", new BigDecimal("4000.01"), receiptDate, ""));
+        api.receive(1, new LeaseRequests.Receipt(2, "押金", new BigDecimal("500"), receiptDate, ""));
+        api.receive(1, new LeaseRequests.Receipt(3, "租金", new BigDecimal("100"), receiptDate, ""));
+        as(1);
+        api.cancel(1, 3, new LeaseRequests.VoidInput(4, "作废"));
+        var january = api.rentStatistics("2024-01");
+        assertEquals(300001, january.billed());
+        assertEquals(300001, january.paid());
+        assertEquals(0, january.collected());
+        var february = api.rentStatistics("2024-02");
+        assertEquals(1, february.billCount());
+        assertEquals(1, february.unpaidCount());
+        assertEquals(300001, february.billed());
+        assertEquals(100000, february.paid());
+        assertEquals(200001, february.overdue());
+        assertEquals(400001, february.collected());
+        assertEquals(0, february.refunded());
+        assertEquals(
+                detail.bills().getLast().due(), api.rentStatistics("2024-03").billed());
+        assertEquals(0, api.rentStatistics("2024-04").billCount());
+        assertEquals(
+                400,
+                assertThrows(ApiError.class, () -> api.rentStatistics("2024-13"))
+                        .http());
+        assertEquals(
+                400,
+                assertThrows(ApiError.class, () -> api.rentStatistics("2024-1")).http());
+    }
+
+    @Test
+    void monthlyRentUsesQuarterlyBillsAndActualCheckoutAndSeparatesRefunds() throws Exception {
+        var start = LocalDate.of(2024, 1, 31);
+        var end = LocalDate.of(2024, 7, 10);
+        api.sign(sign(start, end));
+        var quarterly = api.edit(1, edit(1, start, end, "3000.01", "500", 3));
+        assertEquals(900003, api.rentStatistics("2024-01").billed());
+        assertEquals(0, api.rentStatistics("2024-02").billCount());
+        assertEquals(
+                quarterly.bills().getLast().due(), api.rentStatistics("2024-04").billed());
+        api.receive(1, new LeaseRequests.Receipt(2, "租金", new BigDecimal("4500"), "2024-01-30", ""));
+        var closed = api.checkout(1, new LeaseRequests.Checkout(3, "2024-02-28", "提前退租"));
+        api.receive(1, new LeaseRequests.Receipt(4, "退租金", new BigDecimal("1499.99"), "2024-03-01", ""));
+        assertEquals(
+                closed.lease().balance().total(), api.rentStatistics("2024-01").billed());
+        assertEquals(0, api.rentStatistics("2024-04").billed());
+        assertEquals(149999, api.rentStatistics("2024-03").refunded());
+        assertEquals(149999, api.rentStatistics("2024").refunded());
+        assertEquals(149999, api.rentStatistics("all").refunded());
+        assertEquals(1, api.rentStatistics("all").billCount());
+        var next = today().plusMonths(1);
+        api.sign(sign(next, next.plusMonths(2)));
+        var month = YearMonth.from(next).toString();
+        assertEquals(0, api.rentStatistics(month).overdue());
+        assertEquals(1, api.rentStatistics(month).unpaidCount());
+        api.checkout(2, new LeaseRequests.Checkout(1, today().toString(), "取消"));
+        assertEquals(0, api.rentStatistics(month).billCount());
+    }
+
+    @Test
+    void annualAndAllRangesFollowBillDatesAndKeepPrepaymentsInTheirCashYear() throws Exception {
+        var first = LocalDate.of(2023, 12, 31);
+        var last = LocalDate.of(2024, 3, 16);
+        api.sign(sign(first, last));
+        var paid = api.receive(1, new LeaseRequests.Receipt(1, "租金", new BigDecimal("5000"), "2022-12-31", ""));
+        api.receive(1, new LeaseRequests.Receipt(2, "押金", new BigDecimal("500"), "2024-01-01", ""));
+        api.receive(1, new LeaseRequests.Receipt(3, "租金", new BigDecimal("10"), "2024-01-01", ""));
+        as(1);
+        api.cancel(1, 3, new LeaseRequests.VoidInput(4, "作废"));
+        var previous = api.rentStatistics("2023");
+        assertEquals(1, previous.billCount());
+        assertEquals(300001, previous.billed());
+        assertEquals(300001, previous.paid());
+        assertEquals(0, previous.collected());
+        var next = api.rentStatistics("2024");
+        assertEquals(2, next.billCount());
+        assertEquals(2, next.unpaidCount());
+        assertEquals(199999, next.paid());
+        assertEquals(next.billed() - 199999, next.overdue());
+        assertEquals(
+                api.rentStatistics("2024-01").billed()
+                        + api.rentStatistics("2024-02").billed(),
+                next.billed());
+        assertEquals(500000, api.rentStatistics("2022").collected());
+        assertEquals(0, api.rentStatistics("2022").billCount());
+        var all = api.rentStatistics("all");
+        assertEquals(3, all.billCount());
+        assertEquals(previous.billed() + next.billed(), all.billed());
+        assertEquals(paid.lease().balance().total(), all.billed());
+        assertEquals(500000, all.paid());
+        assertEquals(500000, all.collected());
+        assertEquals(0, all.refunded());
+        for (String invalid : List.of("0000", "123", "20251", "ALL", "2024-02-01", "")) {
+            assertEquals(
+                    400,
+                    assertThrows(ApiError.class, () -> api.rentStatistics(invalid))
+                            .http());
+        }
     }
 
     @Test
@@ -487,6 +592,15 @@ final class LeaseTest {
         mvc.perform(get("/api/leases"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(get("/api/leases/rent-statistics")
+                        .param("month", YearMonth.from(today()).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.billCount").value(1))
+                .andExpect(jsonPath("$.overdue").value(0));
+        mvc.perform(get("/api/leases/rent-statistics").param("period", "all"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.period").value("all"))
+                .andExpect(jsonPath("$.billCount").value(1));
         var change = mapper.writeValueAsString(edit(1, today(), today().plusDays(5), "1250.50", "300", 3));
         mvc.perform(put("/api/leases/1")
                         .requestAttr(Actor.class.getName(), as(2))
@@ -591,6 +705,10 @@ final class LeaseTest {
         api = controller(TestServices.houses(db));
         var first = api.page("", "全部租约", 1, 10);
         assertEquals(count, first.counts().get("待结算"));
+        assertEquals(count * 10000L, api.rentStatistics("2020-02").billed());
+        assertEquals(count * 120000L, api.rentStatistics("2020").billed());
+        assertEquals(count * 120000L, api.rentStatistics("all").billed());
+        assertEquals(0, api.rentStatistics("2021").billed());
         assertEquals(count, first.counts().get("已欠租"));
         assertEquals(0, first.counts().get("已结束"));
         assertEquals(count, first.items().getFirst().id());

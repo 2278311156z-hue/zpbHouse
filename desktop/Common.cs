@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyCompany("栖居")]
-[assembly: System.Reflection.AssemblyProduct("栖居 · 房屋管理")]
+[assembly: System.Reflection.AssemblyProduct("栖居房屋管理系统")]
 [assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 

@@ -69,22 +69,13 @@ public final class LeaseService {
         LocalDate limit = end.plusDays(1);
         for (int i = 0; start.plusMonths(i).isBefore(limit); i += cycle) {
             LocalDate first = start.plusMonths(i);
-            LocalDate until = start.plusMonths(i + cycle);
-            long amount = rent * cycle;
-            if (until.isAfter(limit)) {
-                until = limit;
-                amount = 0;
-                for (int m = i; m < i + cycle && start.plusMonths(m).isBefore(limit); m++) {
-                    LocalDate from = start.plusMonths(m);
-                    LocalDate to = start.plusMonths(m + 1);
-                    long days = ChronoUnit.DAYS.between(from, to);
-                    long used = Math.min(days, ChronoUnit.DAYS.between(from, limit));
-                    amount += (rent * used + days / 2) / days;
-                }
-            }
+            long amount = charge(start, limit, cycle, rent, i);
             long covered = Math.min(amount, Math.max(0, paid - total));
-            if (bills != null)
-                bills.add(new Bill(first.toString(), until.minusDays(1).toString(), amount, covered));
+            if (bills != null) {
+                LocalDate until = start.plusMonths(i + cycle);
+                LocalDate last = (until.isAfter(limit) ? limit : until).minusDays(1);
+                bills.add(new Bill(first.toString(), last.toString(), amount, covered));
+            }
             total += amount;
             if (!first.isAfter(today)) due += amount - covered;
             if (first.isBefore(today)) overdue += amount - covered;
@@ -94,6 +85,20 @@ public final class LeaseService {
             }
         }
         return new Balance(total, due, overdue, nextDate, nextAmount);
+    }
+
+    /** 逐期账单与统计共用的计费规则，limit 为实际租期结束日的次日。 */
+    static long charge(LocalDate start, LocalDate limit, int cycle, long rent, int offset) {
+        if (!start.plusMonths(offset + cycle).isAfter(limit)) return rent * cycle;
+        long amount = 0;
+        for (int m = offset; m < offset + cycle && start.plusMonths(m).isBefore(limit); m++) {
+            LocalDate from = start.plusMonths(m);
+            LocalDate to = start.plusMonths(m + 1);
+            long days = ChronoUnit.DAYS.between(from, to);
+            long used = Math.min(days, ChronoUnit.DAYS.between(from, limit));
+            amount += (rent * used + days / 2) / days;
+        }
+        return amount;
     }
 
     private static String state(

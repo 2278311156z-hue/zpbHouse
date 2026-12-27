@@ -1,11 +1,15 @@
 package io.zpb.house.service;
 
+import io.zpb.house.dao.BackupArchive;
 import io.zpb.house.dao.BackupFiles;
 import io.zpb.house.dao.Db;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.Actor;
 import io.zpb.house.network.Lan;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.sql.SQLException;
 import java.util.List;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -21,7 +25,8 @@ public final class BackupService {
             String message,
             String error,
             String localPath,
-            BackupMirror.State mirror) {}
+            BackupMirror.State mirror,
+            String importedId) {}
 
     private final BackupFiles files;
     private final BackupMirror mirror;
@@ -29,6 +34,7 @@ public final class BackupService {
     private String busy = "";
     private String message = "";
     private String error = "";
+    private String importedId = "";
 
     public BackupService(Db db, BackupMirror mirror) {
         this.mirror = mirror;
@@ -40,7 +46,7 @@ public final class BackupService {
 
     private static void requireLocalAdmin(String remoteAddress) {
         Actor.requireAdmin();
-        if (!Lan.local(remoteAddress)) throw new ApiError(403, "请在服务端本机打开客户端进行恢复");
+        if (!Lan.local(remoteAddress)) throw new ApiError(403, "请在服务端本机打开客户端进行操作");
     }
 
     /** 只读拦截器应直接检查持久化的恢复标记，无需登录上下文。 */
@@ -55,7 +61,7 @@ public final class BackupService {
 
     // 调用方持有服务锁，将任务名、消息和备份列表作为一次响应返回。
     private State snapshot() throws IOException {
-        return new State(files.list(), files.pendingId(), busy, message, error, localPath, mirror.state());
+        return new State(files.list(), files.pendingId(), busy, message, error, localPath, mirror.state(), importedId);
     }
 
     @FunctionalInterface
@@ -63,10 +69,14 @@ public final class BackupService {
         void run() throws Exception;
     }
 
-    // 调度、手动备份和恢复串行处理。耗时工作不占用请求线程，也不阻塞授权定时检查。
-    private synchronized void start(String task, Work work, String success) {
+    // 调度、手动备份、文件传输和恢复共享一个任务标记，耗时的磁盘与网络操作不占用锁。
+    private synchronized void begin(String task) {
         if (!busy.isEmpty() || pending()) throw new ApiError(409, "已有备份或恢复任务，请稍后再试");
         busy = task;
+    }
+
+    private synchronized void start(String task, Work work, String success) {
+        begin(task);
         Thread.startVirtualThread(() -> runTask(task, work, success));
     }
 
@@ -75,6 +85,7 @@ public final class BackupService {
             work.run();
             synchronized (this) {
                 if (success != null || error.startsWith("自动备份")) {
+                    importedId = "";
                     message = success == null ? "" : success;
                     error = "";
                 }
@@ -125,6 +136,51 @@ public final class BackupService {
         return snapshot();
     }
 
+    /** 请求体只在当前请求中流式消费。与定时备份、待恢复标记互斥，传输中仍可读取状态。 */
+    public State importZip(String remoteAddress, InputStream source, long length) throws IOException {
+        requireLocalAdmin(remoteAddress);
+        synchronized (this) {
+            begin("导入备份");
+            importedId = "";
+            message = "";
+        }
+        try {
+            if (length <= 0) throw new ApiError(400, "请选择完整的 ZIP 备份文件");
+            if (length > BackupArchive.MAX_UPLOAD) {
+                throw new ApiError(413, "ZIP 文件不能超过 8 GB，请复制原名 ZIP 到备份目录，再打开备份窗口。");
+            }
+            String id = files.archive().read(source, length);
+            mirror.request(false);
+            synchronized (this) {
+                importedId = id;
+                message = "备份已导入并通过校验，当前数据未改变。";
+                error = "";
+            }
+        } catch (IOException | SQLException | IllegalArgumentException failure) {
+            throw new ApiError(400, "导入失败，请检查磁盘空间，并确认 ZIP 只包含一份完整的栖居备份。");
+        } finally {
+            synchronized (this) {
+                busy = "";
+            }
+        }
+        return state();
+    }
+
+    /** 导出期间暂停备份轮换，避免自动清理正在读取的快照。 */
+    public void exportZip(String id, String remoteAddress, OutputStream target) {
+        requireLocalAdmin(remoteAddress);
+        begin("导出备份");
+        try {
+            files.archive().write(id, target);
+        } catch (IOException | SQLException | IllegalArgumentException failure) {
+            throw new ApiError(400, "备份导出失败，请检查备份文件是否完整。");
+        } finally {
+            synchronized (this) {
+                busy = "";
+            }
+        }
+    }
+
     public synchronized State restore(String id, String remoteAddress) throws IOException {
         requireLocalAdmin(remoteAddress);
         if (files.list().stream().noneMatch(item -> item.id().equals(id))) {
@@ -138,6 +194,7 @@ public final class BackupService {
         requireLocalAdmin(remoteAddress);
         if (!busy.isEmpty()) throw new ApiError(409, "请等待备份校验完成");
         files.cancel();
+        importedId = "";
         message = "已撤销恢复，继续使用当前数据。";
         error = "";
         return snapshot();

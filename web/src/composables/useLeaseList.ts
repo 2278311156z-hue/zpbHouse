@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { explain } from '../api'
-import { houses } from '../api/houses'
+import { useLeaseRefresh } from './useLeaseRefresh'
 import { getLeases } from '../api/leases'
 import type { LeasePage } from '../types/lease'
 
@@ -17,9 +17,7 @@ export function useLeaseList(hasDialog: () => boolean) {
   const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
   let sequence = 0
   let debounce = 0
-  let poll = 0
   let wantedPage = 1
-  let checking = false
   let pending = false
   let disposed = false
 
@@ -60,39 +58,20 @@ export function useLeaseList(hasDialog: () => boolean) {
     tab.value = tabs[0]
   }
 
-  async function checkRevision() {
-    if (checking || pending || paused()) return
-    // 旧服务端未提供快照版本，沿用手动刷新，避免每 30 秒全量重算租约。
-    if (result.value && !result.value.revision) return
-    const id = sequence
-    checking = true
-    try {
-      const state = await houses.revision()
-      if (id !== sequence || paused()) return
-      if (state.revision !== result.value?.revision || error.value) await load(wantedPage, false, true)
-    } catch {
-      // 临时断线时不清空现有结果或中断正在进行的操作。
-    } finally {
-      checking = false
-    }
-  }
-
-  watch(hasDialog, (open) => {
-    if (!open) void checkRevision()
-  })
-  onMounted(() => {
-    void load()
-    poll = window.setInterval(checkRevision, 30000)
-    document.addEventListener('visibilitychange', checkRevision)
-    window.addEventListener('focus', checkRevision)
-  })
+  useLeaseRefresh(
+    hasDialog,
+    () => {
+      if (pending) return undefined
+      if (!result.value || error.value) return ''
+      return result.value.revision
+    },
+    () => load(wantedPage, false, true),
+  )
+  onMounted(() => void load())
   onBeforeUnmount(() => {
     disposed = true
     sequence++
     clearTimeout(debounce)
-    clearInterval(poll)
-    document.removeEventListener('visibilitychange', checkRevision)
-    window.removeEventListener('focus', checkRevision)
   })
 
   return { tabs, query, tab, size, error, result, page, total, pages, load, resetSearch }

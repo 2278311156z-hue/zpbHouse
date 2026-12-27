@@ -117,12 +117,12 @@ async function publish() {
     <div class="row">
       <MonitorDown />
       <h3>员工客户端</h3>
-      <small>{{ session.clientBuild ? 'Windows 64 位 · ' + session.clientBuild : '尚未发布' }}</small>
+      <small>{{ session.clientBuild ? 'Windows 32 / 64 位 · ' + session.clientBuild : '尚未发布' }}</small>
       <span v-if="session.clientBuild" class="badge" :class="session.clientForce ? 'orange' : 'sky'">{{
         session.clientForce ? '强制更新' : '普通更新'
       }}</span>
     </div>
-    <p>同一内网的员工可打开链接下载，解压后双击「栖居管理系统.exe」。</p>
+    <p>同一内网的员工可打开链接下载，解压后双击「栖居房屋管理系统.exe」。</p>
     <div class="row controls">
       <input
         ref="address"

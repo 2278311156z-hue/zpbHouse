@@ -13,7 +13,7 @@ if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActi
 }
 $null = New-Item -ItemType Directory -Path "$Work\app","$Work\BOOT-INF\classes\static"
 $null = New-Item -ItemType Junction -Path "$Work\runtime" -Target (Resolve-Path -LiteralPath $Runtime).Path
-Copy-Item -LiteralPath "$Root\dist\HouseServer\栖居管理服务端.exe" -Destination $Work
+Copy-Item -LiteralPath "$Root\dist\HouseServer\栖居房屋管理服务端.exe" -Destination $Work
 Copy-Item -LiteralPath "$Root\dist\HouseClient" -Destination "$Work\client" -Recurse
 Copy-Item -LiteralPath $ServerJar -Destination "$Work\app\server.jar"
 Set-Content -Path "$Work\BOOT-INF\classes\static\index.html" -Value '<title>Local smoke test</title>' -Encoding Ascii

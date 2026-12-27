@@ -42,7 +42,7 @@ public final class ClientReleaseController {
     @GetMapping(value = "/client/download.zip", produces = "application/zip")
     public ResponseEntity<byte[]> download() {
         var name = ContentDisposition.attachment()
-                .filename("栖居管理系统.zip", StandardCharsets.UTF_8)
+                .filename("栖居房屋管理系统.zip", StandardCharsets.UTF_8)
                 .build();
         return ResponseEntity.ok()
                 .header("Content-Disposition", name.toString())

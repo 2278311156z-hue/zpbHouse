@@ -44,20 +44,21 @@ export async function api<T = void>(path: string, method = 'GET', body?: unknown
   const csrf = session.csrf
   const headers: Record<string, string> = {}
   if (method !== 'GET') headers['X-CSRF-TOKEN'] = session.csrf
-  const form = body instanceof FormData
-  if (body && !form) headers['Content-Type'] = 'application/json'
+  const binary = body instanceof Blob
+  const raw = binary || body instanceof FormData
+  if (body && !raw) headers['Content-Type'] = 'application/json'
   const url = '/api/' + path
   let response: Response
   try {
     response = await fetch(url, {
       method,
       headers,
-      body: form ? body : JSON.stringify(body),
+      body: raw ? body : JSON.stringify(body),
       cache: 'no-store',
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(binary ? 30 * 60_000 : 30_000),
     })
   } catch {
-    throw new Error('无法连接房管服务器，请检查内网连接后刷新核对保存结果。')
+    throw new Error('无法连接房管服务器，请检查内网连接，重连后核对保存结果。')
   }
   const text = await response.text()
   let data
@@ -72,7 +73,7 @@ export async function api<T = void>(path: string, method = 'GET', body?: unknown
       void loadSession().catch(() => {})
     }
     if (csrf === session.csrf && data?.code === 'LICENSE_REQUIRED') session.status = data.status || 'INVALID'
-    throw new ApiError(response.status, data?.message || '操作失败，请刷新后重试')
+    throw new ApiError(response.status, data?.message || '操作失败，请稍后重试')
   }
   return data as T
 }

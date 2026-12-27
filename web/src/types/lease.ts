@@ -50,6 +50,19 @@ export interface Detail {
   today: string
 }
 
+export interface RentStatistics {
+  period: string
+  today: string
+  billCount: number
+  unpaidCount: number
+  billed: number
+  paid: number
+  overdue: number
+  collected: number
+  refunded: number
+  revision: string
+}
+
 export interface LeasePage {
   revision?: string
   items: Lease[]

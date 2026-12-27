@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, shallowRef } from 'vue'
-import { ChevronLeft, ChevronRight, Plus, ReceiptText, RefreshCw, Search } from '@lucide/vue'
+import { onBeforeUnmount, ref, shallowRef } from 'vue'
+import { ChartColumn, ChevronLeft, ChevronRight, Plus, ReceiptText, Search } from '@lucide/vue'
 import { getLease } from './api/leases'
 import { useLeaseList } from './composables/useLeaseList'
 import { explain, toast } from './api'
@@ -9,11 +9,13 @@ import { money, endLabel, periods, badge, renewable } from './leases'
 import { address } from './utils/format'
 import LeaseForm from './LeaseForm.vue'
 import LeaseDetails from './LeaseDetails.vue'
+import RentStatisticsDialog from './RentStatisticsDialog.vue'
 
 const form = shallowRef<{ initial?: Lease; renew?: boolean }>()
 const selected = shallowRef<Detail>()
+const statistics = ref(false)
 const { tabs, query, tab, size, error, result, page, total, pages, load, resetSearch } = useLeaseList(() =>
-  Boolean(form.value || selected.value),
+  Boolean(form.value || selected.value || statistics.value),
 )
 
 let detailRequest = 0
@@ -26,7 +28,7 @@ async function open(id: number, mode: 'view' | 'edit' | 'renew' = 'view') {
     const data = await getLease(id)
     if (request !== detailRequest) return
     if (mode === 'renew' && !renewable(data.lease)) {
-      toast('租约状态已变化，请刷新后核对')
+      toast('租约状态已变化，请核对最新记录')
       void load()
       return
     }
@@ -41,6 +43,10 @@ function closeDetails() {
   selected.value = undefined
 }
 
+function showStatistics() {
+  detailRequest++
+  statistics.value = true
+}
 function addLease() {
   detailRequest++
   form.value = {}
@@ -57,9 +63,7 @@ function saved(detail: Detail) {
   <div class="page-title between">
     <h1>租约与收租</h1>
     <div class="row">
-      <button class="icon refresh" title="刷新租约" aria-label="刷新租约" @click="load()">
-        <RefreshCw />
-      </button>
+      <button :disabled="!result" @click="showStatistics"><ChartColumn />收租统计</button>
       <button class="primary" :disabled="!result" @click="addLease"><Plus />新增租约</button>
     </div>
   </div>
@@ -187,6 +191,7 @@ function saved(detail: Detail) {
       </div>
     </footer>
   </section>
+  <RentStatisticsDialog v-if="statistics && result" :today="result.today" @close="statistics = false" />
   <LeaseForm
     v-if="form && result"
     :today="result.today"

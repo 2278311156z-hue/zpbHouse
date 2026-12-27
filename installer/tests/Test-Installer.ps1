@@ -3,13 +3,18 @@ param(
     [Parameter(Mandatory=$true)][string]$Msi,
     [string]$Zip,
     [string]$Wix,
-    [string]$ExpectedVersion
+    [string]$ExpectedVersion,
+    [ValidateSet('x64','x86')]
+    [string]$Architecture = 'x64'
 )
 # Only inspect a locally built package. Do not install it, run custom actions or start a service.
 $ErrorActionPreference = 'Stop'
+$isX86 = $Architecture -eq 'x86'
 if (!$Zip) {
-    $Zip = Join-Path $PSScriptRoot '..\..\.tools\msi-build\HouseServer-Windows-x64.zip'
-    if (!(Test-Path -LiteralPath $Zip)) { $Zip = Join-Path $PSScriptRoot '..\..\release\HouseServer-Windows-x64.zip' }
+    $work = if ($isX86) { 'msi-build-x86' } else { 'msi-build' }
+    $archive = "HouseServer-Windows-$Architecture.zip"
+    $Zip = Join-Path $PSScriptRoot "..\..\.tools\$work\$archive"
+    if (!(Test-Path -LiteralPath $Zip)) { $Zip = Join-Path $PSScriptRoot "..\..\release\$archive" }
 }
 if (!$Wix) { $Wix = Join-Path $PSScriptRoot '..\..\.tools\wix314' }
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
@@ -38,9 +43,31 @@ function Read-MsiTable([string]$Table) {
 
 function Get-LongName([string]$Name) { ($Name.Split(':')[0]).Split('|')[-1] }
 
+# 检查实际打进 CAB 的 PE 文件，拦截 32 位包误带 64 位服务或 Java 的情况。
+function Assert-ServerMachine([string]$Path) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $reader.BaseStream.Position = $reader.ReadInt32()
+        $machine = if ($isX86) { 0x14c } else { 0x8664 }
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+            throw "Expected a $Architecture executable: $Path"
+        }
+    } finally { $reader.Dispose() }
+}
+
 $db = [Microsoft.Deployment.WindowsInstaller.Database]::new($Msi,
     [Microsoft.Deployment.WindowsInstaller.DatabaseOpenMode]::ReadOnly)
 try {
+    $platform = if ($isX86) { 'Intel' } else { 'x64' }
+    if ($db.SummaryInfo.Template.Split(';')[0] -ne $platform) {
+        throw "Expected a $Architecture MSI."
+    }
+    foreach ($entry in Read-MsiTable RegLocator) {
+        if ([bool]($entry.Type -band 16) -eq $isX86) {
+            throw "Wrong registry view for $($entry.Signature_)."
+        }
+    }
     $props = @{}
     foreach ($row in Read-MsiTable Property) { $props[$row.Property] = $row.Value }
     if ($ExpectedVersion -and $props.ProductVersion -ne $ExpectedVersion) {
@@ -48,8 +75,8 @@ try {
     }
     $controls = @{}
     foreach ($row in Read-MsiTable Control) { $controls[$row.Dialog_ + '/' + $row.Control] = $row }
-    if ($props.ProductLanguage -ne '2052' -or $props.ProductName -notlike '*栖居*' -or
-        $props.ALLUSERS -ne '1' -or $controls['WelcomeDlg/Title'].Text -notmatch '安装栖居') {
+    if ($props.ProductLanguage -ne '2052' -or $props.ProductName -ne '栖居房屋管理系统 · 服务端' -or
+        $props.ALLUSERS -ne '1' -or $controls['WelcomeDlg/Title'].Text -notmatch '安装栖居房屋管理系统') {
         throw 'Expected a Chinese, machine-wide installer.'
     }
     foreach ($row in Read-MsiTable ControlEvent) {
@@ -76,6 +103,7 @@ try {
     $service = @(Read-MsiTable ServiceInstall)
     $control = @(Read-MsiTable ServiceControl)
     if ($service.Count -ne 1 -or $service[0].Name -ne 'QijuHouseServer' -or
+        $service[0].DisplayName -ne '栖居房屋管理服务端' -or
         $service[0].StartType -ne 2 -or $service[0].StartName -ne 'NT AUTHORITY\LocalService' -or
         $service[0].ServiceType -ne 16 -or $control.Count -ne 1 -or $control[0].Name -ne $service[0].Name -or
         ($control[0].Event -band 0xA3) -ne 0xA3 -or $control[0].Wait -ne 1) {
@@ -90,9 +118,11 @@ try {
     }
     $custom = @{}
     foreach ($row in Read-MsiTable CustomAction) { $custom[$row.Action] = $row }
+    $systemFolder = if ($isX86) { 'SystemFolder' } else { 'System64Folder' }
+    $quietExec = if ($isX86) { 'WixQuietExec' } else { 'WixQuietExec64' }
     $recovery = [ordered]@{
-        ConfigureRecovery = '"[System64Folder]sc.exe" failure QijuHouseServer reset= 86400 actions= restart/5000/restart/15000/restart/60000'
-        RecoverOnError    = '"[System64Folder]sc.exe" failureflag QijuHouseServer 1'
+        ConfigureRecovery = '"[{0}]sc.exe" failure QijuHouseServer reset= 86400 actions= restart/5000/restart/15000/restart/60000' -f $systemFolder
+        RecoverOnError    = '"[{0}]sc.exe" failureflag QijuHouseServer 1' -f $systemFolder
     }
     $previous = $sequence.InstallServices
     foreach ($action in $recovery.Keys) {
@@ -100,7 +130,7 @@ try {
         $setter = $custom["Set$action"]
         $run = $custom[$action]
         if ($setter.Type -ne 51 -or $setter.Source -cne $action -or $setter.Target -cne $recovery[$action] -or
-            $run.Type -ne 0xC01 -or $run.Source -cne 'WixCA' -or $run.Target -cne 'WixQuietExec64' -or
+            $run.Type -ne 0xC01 -or $run.Source -cne 'WixCA' -or $run.Target -cne $quietExec -or
             $conditions[$action] -cne ('$' + $service[0].Component_ + '=3') -or
             !($previous -lt $sequence["Set$action"] -and $sequence["Set$action"] -lt $sequence[$action] -and
               $sequence[$action] -lt $sequence.StartServices)) {
@@ -118,9 +148,18 @@ try {
     }
 
     $components = @{}
-    foreach ($row in Read-MsiTable Component) { $components[$row.Component] = $row }
+    foreach ($row in Read-MsiTable Component) {
+        if ([bool]($row.Attributes -band 256) -eq $isX86) {
+            throw "Wrong component architecture: $($row.Component)"
+        }
+        $components[$row.Component] = $row
+    }
     $directories = @{}
     foreach ($row in Read-MsiTable Directory) { $directories[$row.Directory] = $row }
+    $programFiles = if ($isX86) { 'ProgramFilesFolder' } else { 'ProgramFiles64Folder' }
+    if ($directories.INSTALLDIR.Directory_Parent -ne $programFiles) {
+        throw "Wrong default install folder for $Architecture."
+    }
     $acl = Read-MsiTable MsiLockPermissionsEx | Where-Object {
         $_.Table -eq 'CreateFolder' -and $_.LockObject -eq 'HouseData' -and $_.SDDLText -like '*;;;LS)*'
     }
@@ -137,9 +176,9 @@ try {
         # An advertised shortcut targets a feature; the executable comes from its component key path.
         $items = $links | Where-Object { $_.Directory_ -eq $dir -and $_.Target -eq 'Complete' }
         if (!($items | Where-Object { $components[$_.Component_].KeyPath -eq 'ConsoleExe' -and
-                                      (Get-LongName $_.Name) -eq '栖居管理服务端' }) -or
+                                      (Get-LongName $_.Name) -eq '栖居房屋管理服务端' }) -or
             !($items | Where-Object { $components[$_.Component_].KeyPath -eq 'ClientExe' -and
-                                      (Get-LongName $_.Name) -eq '栖居管理系统' -and
+                                      (Get-LongName $_.Name) -eq '栖居房屋管理系统' -and
                                       $_.Arguments -eq 'http://127.0.0.1:9280/' })) {
             throw "Incomplete shortcuts in $dir."
         }
@@ -159,8 +198,8 @@ try {
         if ($files.ContainsKey($path)) { throw "Duplicate destination: $path" }
         $files[$path] = $row.File
     }
-    if ($files['Qiju.Service.exe'] -ne 'HostExe' -or $files['栖居管理服务端.exe'] -ne 'ConsoleExe' -or
-        $files['client/栖居管理系统.exe'] -ne 'ClientExe') { throw 'Unexpected launcher target.' }
+    if ($files['Qiju.Service.exe'] -ne 'HostExe' -or $files['栖居房屋管理服务端.exe'] -ne 'ConsoleExe' -or
+        $files['client/栖居房屋管理系统.exe'] -ne 'ClientExe') { throw 'Unexpected launcher target.' }
 } finally { $db.Dispose() }
 
 # Windows Installer's read-only session skips registration and never runs the execute sequence.
@@ -173,6 +212,13 @@ try {
         $session['MACHINEDB'] = ''
         $session['FRAMEWORK'] = '#528040'
         $conditions = $session.Database.ExecuteStringQuery('SELECT `Condition` FROM `LaunchCondition`')
+        # 在只读会话内模拟两种系统，机器本身的位数不变。
+        $platformGuard = $conditions | Where-Object { $_ -match 'VersionNT64' }
+        $session['VersionNT64'] = if ($isX86) { '1000' } else { '' }
+        if (!$platformGuard -or $session.EvaluateCondition($platformGuard)) {
+            throw 'Wrong Windows architecture was accepted.'
+        }
+        $session['VersionNT64'] = if ($isX86) { '' } else { '1000' }
         foreach ($condition in $conditions) {
             if (!$session.EvaluateCondition($condition)) { throw "Fresh setup blocked: $condition" }
         }
@@ -199,6 +245,9 @@ try {
     & (Join-Path $Wix 'dark.exe') -nologo -sui -x $stage -o "$stage\product.wxs" $Msi
     if ($LASTEXITCODE) { throw 'Cannot extract MSI cabinets.' }
     $app = Join-Path $stage 'File'
+    foreach ($binary in 'Qiju.Service.exe','栖居房屋管理服务端.exe','runtime/bin/java.exe','runtime/bin/server/jvm.dll') {
+        Assert-ServerMachine (Join-Path $app $files[$binary])
+    }
     $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
     $checked = 0
     try {
@@ -210,7 +259,7 @@ try {
             $stream = $entry.Open()
             try { $expected = (Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash }
             finally { $stream.Dispose() }
-            if ($path -eq '栖居管理服务端.exe') {
+            if ($path -eq '栖居房屋管理服务端.exe') {
                 if ($actual -eq $expected) { throw 'MSI contains the portable console.' }
             } elseif ($actual -ne $expected) { throw "Payload mismatch: $path" }
             $files.Remove($path)
@@ -220,7 +269,7 @@ try {
     if ($files.Count -ne 1 -or !(Test-Path -LiteralPath (Join-Path $app 'HostExe') -PathType Leaf)) {
         throw "Unexpected MSI-only payload: $($files.Keys -join ', ')"
     }
-    Write-Output "MSI $($props.ProductVersion) passed: $checked ZIP paths + service host, startup, recovery, shortcuts, upgrade and retention."
+    Write-Output "MSI $Architecture $($props.ProductVersion) passed: $checked ZIP paths + service host, startup, recovery, shortcuts, upgrade and retention."
 } finally {
     $resolved = (Resolve-Path -LiteralPath $stage).Path
     if ((Split-Path -Parent $resolved) -eq $tools -and $resolved -eq $stage) {

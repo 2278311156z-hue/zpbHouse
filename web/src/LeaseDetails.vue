@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ReceiptText, X, Wallet } from '@lucide/vue'
-import { getSettlement, recordPayment, endLease, voidPayment } from './api/leases'
+import { getLease, getSettlement, recordPayment, endLease, voidPayment } from './api/leases'
+import { useLeaseRefresh } from './composables/useLeaseRefresh'
 import { explain, session } from './api'
 import { dateText, address } from './utils/format'
 import { type Detail, type Entry, type Settlement } from './types/lease'
@@ -51,6 +52,19 @@ function setDefault() {
   amount.value = choice ? (choice.default / 100).toFixed(2) : ''
 }
 const discard = ref(false)
+// 只同步正在浏览的详情，期间不改变当前标签、编辑草稿或收付表单。
+let lastRevision = ''
+useLeaseRefresh(
+  () => Boolean(editing.value || action.value || busy.value),
+  () => lastRevision,
+  async (revision, stale) => {
+    const before = data.value
+    const latest = await getLease(before.lease.id)
+    if (stale() || before !== data.value) return
+    data.value = latest
+    lastRevision = revision
+  },
+)
 const entryFields = () => JSON.stringify([kind.value, amount.value, date.value, note.value])
 let initialFields = ''
 function open(name: string, selected?: Entry) {

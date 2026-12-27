@@ -12,6 +12,22 @@ export interface Follow {
   method: string
   subject: string
   content: string
+  nextDate: string
+  assigneeId: number | null
+  assigneeName: string
+  done: boolean
+}
+
+export type FollowDraft = Pick<Follow, 'method' | 'subject' | 'content' | 'nextDate' | 'assigneeId'>
+export type TaskState = 'pending' | 'overdue' | 'today' | 'upcoming' | 'done'
+export type FollowTask = Pick<Follow, 'id' | 'nextDate' | 'assigneeName' | 'subject' | 'content' | 'done'> &
+  Pick<House, 'district' | 'community' | 'sharedName' | 'building' | 'unit' | 'room'> & { houseId: number }
+export interface TaskPage {
+  items: FollowTask[]
+  counts: Record<TaskState, number>
+  today: string
+  page: number
+  pages: number
 }
 export const newOwner = () => ({ name: '', phone: '', wechat: '', notes: '' })
 export const statuses = ['空置', '在租', '待入住', '维修中']
@@ -62,6 +78,7 @@ export interface HousePage {
   page: number
   revision: string
   nextCode: string
+  dueTasks: number
 }
 export interface HouseOptions {
   districts: string[]

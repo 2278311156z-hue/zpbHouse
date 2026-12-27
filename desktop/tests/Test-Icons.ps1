@@ -69,7 +69,7 @@ try {
         } finally { $reader.Dispose() }
         if ($CheckBinaries) {
             $name = if ($server) { 'HouseServer' } else { 'HouseClient' }
-            $exe = if ($server) { '栖居管理服务端.exe' } else { '栖居管理系统.exe' }
+            $exe = if ($server) { '栖居房屋管理服务端.exe' } else { '栖居房屋管理系统.exe' }
             $path = Join-Path $Root "dist\$name\$exe"
             # Extract the shell icon without executing the application.
             $icon = [Drawing.Icon]::ExtractAssociatedIcon($path)

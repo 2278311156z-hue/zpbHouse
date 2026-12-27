@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import io.zpb.house.dao.entity.HouseEntity;
 import io.zpb.house.dao.entity.HouseIndexEntry;
 import io.zpb.house.dao.entity.NewFollow;
+import io.zpb.house.model.vo.FollowTasks;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 
@@ -77,6 +78,19 @@ public interface HouseMapper extends BaseMapper<HouseEntity> {
     int reassign(@Param("fromId") long fromId, @Param("toId") long toId);
 
     int addFollow(NewFollow follow);
+
+    record TaskCount(String state, long total) {}
+
+    long dueTasks(@Param("assignee") long assignee, @Param("today") String today);
+
+    List<TaskCount> taskCounts(@Param("assignee") Long assignee, @Param("today") String today);
+
+    List<FollowTasks.Item> tasks(
+            @Param("assignee") Long assignee,
+            @Param("today") String today,
+            @Param("status") String status,
+            @Param("limit") int limit,
+            @Param("offset") long offset);
 
     Task findTask(long followId);
 

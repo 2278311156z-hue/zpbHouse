@@ -16,7 +16,6 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,20 +28,21 @@ import org.slf4j.LoggerFactory;
 
 /** 快照只含完整业务库和它引用的照片，不包含授权、日志、程序配置或备份自身。 */
 public final class BackupFiles {
-    public record Item(String id, String kind, long createdAt, long size) {}
+    public record Item(String id, String kind, long createdAt, long size, boolean archive) {}
 
-    static final int AUTOMATIC_LIMIT = 7;
-    private static final Pattern ID = Pattern.compile("([0-9]{13})-(auto|manual|safety)-[a-f0-9]{12}");
-    private static final String FORMAT = Application.DEMO ? "qiju-demo-1" : "qiju-prod-1";
+    private static final Pattern ID = Pattern.compile("([0-9]{13})-(auto|manual|safety|import)-[a-f0-9]{12}");
+    static final String FORMAT = Application.DEMO ? "qiju-demo-1" : "qiju-prod-1";
     static final String DB = "house.db", INDEX = "manifest.properties", SIZE = "summary.txt";
     private final Db db;
     private final Path root;
     private final Path pending;
+    private final BackupCatalog catalog;
 
     public BackupFiles(Db db) {
         this.db = db;
         root = db.dir().resolve("backups");
         pending = root.resolve("pending.txt");
+        catalog = new BackupCatalog(root);
     }
 
     static void check(boolean ok) throws IOException {
@@ -55,6 +55,16 @@ public final class BackupFiles {
 
     static boolean validId(String id) {
         return id != null && ID.matcher(id).matches();
+    }
+
+    static String newId(long now, String kind) throws IOException {
+        String id = now + "-" + kind + "-" + UUID.randomUUID().toString().substring(24);
+        check(validId(id));
+        return id;
+    }
+
+    public BackupArchive archive() {
+        return new BackupArchive(root, this, catalog);
     }
 
     static boolean file(Path path) {
@@ -79,29 +89,65 @@ public final class BackupFiles {
         return properties;
     }
 
+    Path zip(String id) throws IOException {
+        check(directory(root) && validId(id));
+        return root.resolve(id + ".zip");
+    }
+
+    String expectedHash(String id) throws IOException {
+        var hash = catalog.hash(id);
+        check(hash != null);
+        return hash;
+    }
+
+    static Item item(String id, long size, boolean archive) throws IOException {
+        var match = ID.matcher(id);
+        check(match.matches() && size > 0);
+        return new Item(id, match.group(2), Long.parseLong(match.group(1)), size, archive);
+    }
+
+    /** 异盘只镜像系统有记录的本机压缩包。 */
+    public List<Item> managed() throws IOException {
+        var items = new ArrayList<Item>();
+        if (Files.notExists(root)) return items;
+        for (var entry : catalog.read().entries()) {
+            Path path = zip(entry.id());
+            if (file(path) && Files.size(path) > 0) items.add(item(entry.id(), Files.size(path), true));
+        }
+        return items;
+    }
+
     public List<Item> list() throws IOException {
         if (Files.notExists(root)) return List.of();
         check(directory(root));
-        var items = new ArrayList<Item>();
+        var items = managed();
+        var extra = new ArrayList<Item>();
         try (var entries = Files.newDirectoryStream(root)) {
             for (Path entry : entries) {
-                String id = entry.getFileName().toString();
-                var match = ID.matcher(id);
-                if (!match.matches()) continue;
+                String name = entry.getFileName().toString();
+                boolean zipped = name.endsWith(".zip");
+                String id = zipped ? name.substring(0, name.length() - 4) : name;
+                if (!validId(id) || items.stream().anyMatch(item -> item.id().equals(id))) continue;
                 try {
-                    // 列表只读小型摘要，避免每次刷新都重新读取所有照片的校验清单。
+                    // 旧快照和用户手动放回的 ZIP 都可恢复，但不会被系统轮换。
+                    if (zipped) {
+                        if (file(entry) && archive().hasSummary(entry)) extra.add(item(id, Files.size(entry), true));
+                        continue;
+                    }
+                    if (file(zip(id))) continue;
                     var dir = folder(id);
                     var text = dir.resolve(SIZE);
-                    check(file(text) && file(dir.resolve(INDEX)) && file(dir.resolve(DB)));
+                    check(file(text) && Files.size(text) < 64 && file(dir.resolve(INDEX)) && file(dir.resolve(DB)));
                     var summary = Files.readString(text).split(" ");
                     check(summary.length == 2 && FORMAT.equals(summary[0]));
-                    items.add(new Item(id, match.group(2), Long.parseLong(match.group(1)), Long.parseLong(summary[1])));
+                    extra.add(item(id, Long.parseLong(summary[1]), false));
                 } catch (IOException | IllegalArgumentException invalid) {
                     LoggerFactory.getLogger(BackupFiles.class).warn("备份清单不可用，已跳过 {}", id);
                 }
             }
         }
-        items.sort(Comparator.comparingLong(Item::createdAt).reversed());
+        extra.sort(Comparator.comparingLong(Item::createdAt).reversed());
+        items.addAll(extra);
         return items;
     }
 
@@ -114,11 +160,15 @@ public final class BackupFiles {
     }
 
     static String digest(Path path) throws IOException {
+        return writeAndDigest(path, OutputStream.nullOutputStream());
+    }
+
+    static String writeAndDigest(Path path, OutputStream target) throws IOException {
         check(file(path));
         try {
             var hash = MessageDigest.getInstance("SHA-256");
             try (var in = new DigestInputStream(Files.newInputStream(path), hash)) {
-                in.transferTo(OutputStream.nullOutputStream());
+                in.transferTo(target);
             }
             return HexFormat.of().formatHex(hash.digest());
         } catch (NoSuchAlgorithmException impossible) {
@@ -150,30 +200,24 @@ public final class BackupFiles {
         return photos;
     }
 
-    private static void copyPhoto(Path source, Path previous, Path target) throws IOException {
-        // 不能链接到在线文件。只在独立备份之间复用同名且内容一致的只读照片。
-        if (previous != null
-                && file(previous)
-                && !Files.isSameFile(previous, source)
-                && Files.mismatch(source, previous) == -1) {
-            try {
-                Files.createLink(target, previous);
-                return;
-            } catch (UnsupportedOperationException | IOException noHardLinks) {
-                // FAT / exFAT 等不支持硬链接的分区回退到普通复制。
-            }
-        }
-        Files.copy(source, target);
+    private static String day(long now) {
+        return Instant.ofEpochMilli(now)
+                .atZone(ZoneId.of("Asia/Shanghai"))
+                .toLocalDate()
+                .toString();
     }
 
-    /** VACUUM INTO 包含 WAL 中已提交的内容。照片先写文件再插入索引，之后从不原地修改。 */
+    /** VACUUM INTO 包含 WAL 中已提交的内容。照片不可变，直接从原文件读入 ZIP。 */
     public Item create(String kind, long now, Path recoveryPhotos) throws IOException, SQLException {
+        return create(kind, now, recoveryPhotos, null);
+    }
+
+    private Item create(String kind, long now, Path recoveryPhotos, String protectedId)
+            throws IOException, SQLException {
+        check(!hasPending());
         Files.createDirectories(root);
         check(directory(root));
-        String id = now + "-" + kind + "-" + UUID.randomUUID().toString().substring(24);
-        check(ID.matcher(id).matches());
-        var previous = list();
-        var prior = previous.isEmpty() ? null : folder(previous.getFirst().id()).resolve("photos");
+        String id = newId(now, kind);
         var temp = Files.createTempDirectory(root, ".building-");
         var snapshot = temp.resolve(DB);
         try {
@@ -183,28 +227,11 @@ public final class BackupFiles {
                 q.execute();
             }
             var names = validateDatabase(snapshot);
-            var manifest = new Properties();
-            manifest.setProperty("format", FORMAT);
-            manifest.setProperty(DB, digest(snapshot));
-            long size = Files.size(snapshot);
-            var output = Files.createDirectory(temp.resolve("photos"));
             var photos = db.dir().resolve("photos");
             check(names.isEmpty() || directory(photos));
-            for (var name : names) {
-                Path source = photos.resolve(name), target = output.resolve(name);
-                // 缺图恢复时使用已通过校验的同一 UUID 照片补齐安全副本。
-                if (Files.notExists(source) && recoveryPhotos != null) source = recoveryPhotos.resolve(name);
-                check(file(source));
-                copyPhoto(source, prior == null ? null : prior.resolve(name), target);
-                manifest.setProperty(name, digest(target));
-                size += Files.size(target);
-            }
-            Files.writeString(temp.resolve(SIZE), FORMAT + " " + size);
-            try (var out = Files.newOutputStream(temp.resolve(INDEX))) {
-                manifest.store(out, "Qiju");
-            }
-            Files.move(temp, root.resolve(id), ATOMIC_MOVE);
-            return new Item(id, kind, now, size);
+            String daily = kind.equals("auto") || kind.equals("safety") ? day(now) : null;
+            archive().create(id, snapshot, photos, recoveryPhotos, names, protectedId, daily);
+            return item(id, Files.size(zip(id)), true);
         } finally {
             if (directory(temp)) removeSnapshot(root, temp);
         }
@@ -230,35 +257,36 @@ public final class BackupFiles {
     }
 
     public void daily(long now) throws IOException, SQLException {
-        if (hasPending()) return;
-        var zone = ZoneId.of("Asia/Shanghai");
-        LocalDate today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
-        var automatic = list().stream().filter(x -> x.kind().equals("auto")).toList();
-        if (automatic.stream().noneMatch(x -> Instant.ofEpochMilli(x.createdAt())
-                .atZone(zone)
-                .toLocalDate()
-                .equals(today))) {
-            try (var c = db.open()) {
-                if (!Mappers.call(c, BackupMapper.class, BackupMapper::hasAdmin)) return;
-            }
-            create("auto", now, null);
-            automatic = list().stream().filter(x -> x.kind().equals("auto")).toList();
+        if (hasPending() || day(now).equals(catalog.read().lastDay())) return;
+        try (var c = db.open()) {
+            if (!Mappers.call(c, BackupMapper.class, BackupMapper::hasAdmin)) return;
         }
-        for (var old : automatic.stream().skip(AUTOMATIC_LIMIT).toList()) removeSnapshot(root, folder(old.id()));
+        create("auto", now, null);
     }
 
-    private List<String> verify(Path dir) throws IOException, SQLException {
+    static List<String> verify(Path dir) throws IOException, SQLException {
         var manifest = index(dir);
         var snapshot = dir.resolve(DB);
         check(digest(snapshot).equals(manifest.getProperty(DB)));
         var names = validateDatabase(snapshot);
-        for (var name : names) check(digest(dir.resolve("photos").resolve(name)).equals(manifest.getProperty(name)));
+        long size = Files.size(snapshot);
+        for (var name : names) {
+            var photo = dir.resolve("photos").resolve(name);
+            check(digest(photo).equals(manifest.getProperty(name)));
+            size += Files.size(photo);
+        }
+        var summary = dir.resolve(SIZE);
+        check(file(summary)
+                && Files.size(summary) < 64
+                && Files.readString(summary).equals(FORMAT + " " + size));
         return names;
     }
 
     public void prepare(String id) throws SQLException, IOException {
         check(!hasPending());
-        verify(folder(id));
+        try (var selected = archive().open(id)) {
+            check(directory(selected.dir()));
+        }
         var temp = Files.createTempFile(root, ".request-", ".tmp");
         try {
             Files.writeString(temp, id);
@@ -289,46 +317,50 @@ public final class BackupFiles {
         try {
             String id = pendingId();
             cancel();
-            Path source = folder(id), images = source.resolve("photos");
-            var names = verify(source);
-            var live = db.dir().resolve(DB);
-            check(file(live));
-            var photos = Files.createDirectories(db.dir().resolve("photos"));
-            check(directory(photos));
-            var safety = create("safety", System.currentTimeMillis(), images);
-            var safetyFolder = folder(safety.id());
-            verify(safetyFolder);
-            var staged = Files.createTempFile(db.dir(), ".restore-", ".db");
-            var changed = new ArrayList<String>();
-            try {
-                Files.copy(source.resolve(DB), staged, REPLACE_EXISTING);
-                check(digest(staged).equals(index(source).getProperty(DB)));
-                try (var c = db.open();
-                        var q = c.createStatement();
-                        var mode = q.executeQuery("PRAGMA journal_mode=DELETE")) {
-                    check(mode.next() && "delete".equalsIgnoreCase(mode.getString(1)));
+            try (var selected = archive().open(id)) {
+                Path source = selected.dir();
+                Path images = source.resolve("photos");
+                var names = selected.photos();
+                var live = db.dir().resolve(DB);
+                check(file(live));
+                var photos = Files.createDirectories(db.dir().resolve("photos"));
+                check(directory(photos));
+                var safety = create("safety", System.currentTimeMillis(), images, id);
+                try (var rollback = archive().open(safety.id())) {
+                    var safetyFolder = rollback.dir();
+                    var staged = Files.createTempFile(db.dir(), ".restore-", ".db");
+                    var changed = new ArrayList<String>();
+                    try {
+                        Files.copy(source.resolve(DB), staged, REPLACE_EXISTING);
+                        check(digest(staged).equals(index(source).getProperty(DB)));
+                        try (var c = db.open();
+                                var q = c.createStatement();
+                                var mode = q.executeQuery("PRAGMA journal_mode=DELETE")) {
+                            check(mode.next() && "delete".equalsIgnoreCase(mode.getString(1)));
+                        }
+                        for (var ext : List.of("-wal", "-shm", "-journal"))
+                            check(Files.notExists(live.resolveSibling(DB + ext)));
+                        // 照片不可变，同一 UUID 通常无需复制。只补齐缺图或从快照修复受损的文件。
+                        for (var name : names) {
+                            var from = images.resolve(name);
+                            var to = photos.resolve(name);
+                            if (file(to) && Files.mismatch(from, to) == -1) continue;
+                            if (file(to)) changed.add(name);
+                            restorePhoto(from, to);
+                        }
+                        // 同一磁盘原子替换，失败时原库仍在。启动流程随后重新开启 WAL。
+                        Files.move(staged, live, ATOMIC_MOVE, REPLACE_EXISTING);
+                        return "已恢复所选备份，恢复前的数据已单独保存。";
+                    } catch (Exception failure) {
+                        for (var name : changed) {
+                            var original = safetyFolder.resolve("photos").resolve(name);
+                            if (file(original)) restorePhoto(original, photos.resolve(name));
+                        }
+                        throw failure;
+                    } finally {
+                        Files.deleteIfExists(staged);
+                    }
                 }
-                for (var ext : List.of("-wal", "-shm", "-journal"))
-                    check(Files.notExists(live.resolveSibling(DB + ext)));
-                // 照片不可变，同一 UUID 通常无需复制。只补齐缺图或从快照修复受损的文件。
-                for (var name : names) {
-                    var from = images.resolve(name);
-                    var to = photos.resolve(name);
-                    if (file(to) && Files.mismatch(from, to) == -1) continue;
-                    if (file(to)) changed.add(name);
-                    restorePhoto(from, to);
-                }
-                // 同一磁盘原子替换，失败时原库仍在。启动流程随后重新开启 WAL。
-                Files.move(staged, live, ATOMIC_MOVE, REPLACE_EXISTING);
-                return "已恢复所选备份，恢复前的数据已单独保存。";
-            } catch (Exception failure) {
-                for (var name : changed) {
-                    var original = safetyFolder.resolve("photos").resolve(name);
-                    if (file(original)) restorePhoto(original, photos.resolve(name));
-                }
-                throw failure;
-            } finally {
-                Files.deleteIfExists(staged);
             }
         } catch (Exception failure) {
             LoggerFactory.getLogger(BackupFiles.class)

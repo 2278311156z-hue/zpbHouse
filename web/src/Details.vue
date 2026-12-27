@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { X, House, ArrowRight, Save, MessageSquareText } from '@lucide/vue'
-import { toast, explain } from './api'
-import { type House as Property } from './models/house'
+import { toast, explain, session } from './api'
+import type { Person } from './types/account'
+import type { House as Property, FollowDraft } from './models/house'
 import { dateText, address } from './utils/format'
 import Modal from './Modal.vue'
 import type { Directory } from './addresses'
@@ -14,7 +15,14 @@ import HouseMergeDialog from './views/houses/HouseMergeDialog.vue'
 import DiscardDialog from './DiscardDialog.vue'
 import Album from './Album.vue'
 import History from './History.vue'
-const props = defineProps<{ house: Property; initial: number; directory: Directory; nextCode?: string }>()
+const props = defineProps<{
+  house: Property
+  initial: number
+  focusTask?: number
+  people: Person[]
+  directory: Directory
+  nextCode?: string
+}>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 
 const { draft: h, dirty, latest, differences, persist, applyChoices } = useHouseDraft(props.house)
@@ -31,9 +39,30 @@ const names = computed(() =>
   h.value.id ? ['基本信息', '照片', '跟进日志', '修改日志'] : ['基本信息', '照片', '跟进日志'],
 )
 
-const fresh = () => ({ method: '电话', subject: '房东沟通', content: '' })
+const fresh = (): FollowDraft => ({
+  method: '电话',
+  subject: '房东沟通',
+  content: '',
+  nextDate: '',
+  assigneeId: null,
+})
 const follow = ref(fresh())
+const teammates = computed(() => props.people.filter((person) => person.id !== session.user?.id))
+const hasFollowDraft = computed(() => Boolean(follow.value.content.trim() || follow.value.nextDate))
+watch(
+  () => follow.value.nextDate,
+  (date) => {
+    if (!date) follow.value.assigneeId = null
+  },
+)
 const saveLabel = computed(() => (pending.value > 0 ? '保存并继续' : '保存房源'))
+
+const timeline = ref<HTMLElement>()
+onMounted(() => {
+  if (props.focusTask) {
+    timeline.value?.querySelector('.selected-task')?.scrollIntoView({ block: 'nearest' })
+  }
+})
 
 const notes = computed(() => [...h.value.follows].sort((a, b) => b.id - a.id))
 
@@ -62,7 +91,7 @@ function choose(i: number) {
 }
 function close() {
   if (busy.value) return
-  if (dirty.value || follow.value.content.trim()) discard.value = true
+  if (dirty.value || hasFollowDraft.value) discard.value = true
   else emit('close')
 }
 function inform(text: string) {
@@ -90,7 +119,7 @@ async function save() {
     if (next > 0) {
       pending.value = -1
       tab.value = next
-    } else if (follow.value.content.trim()) {
+    } else if (hasFollowDraft.value) {
       tab.value = 2
       inform('基本信息已保存，请确认跟进内容')
     } else {
@@ -109,16 +138,31 @@ async function reload() {
   h.value.follows = data.follows
   emit('changed')
 }
+async function complete(id: number) {
+  if (busy.value) return
+  busy.value = true
+  err.value = ''
+  try {
+    await houses.finishTask(id)
+    await reload()
+    inform('待办已完成')
+  } catch (e) {
+    err.value = explain(e)
+  } finally {
+    busy.value = false
+  }
+}
 async function saveFollow() {
   if (busy.value) return
   busy.value = true
   err.value = ''
   try {
     if (!follow.value.content.trim()) throw new Error('请填写跟进内容')
+    const scheduled = Boolean(follow.value.nextDate)
     await houses.addFollow(h.value.id, follow.value)
     follow.value = fresh()
     await reload()
-    inform('跟进已保存')
+    inform(scheduled ? '已保存跟进并创建待办' : '跟进已保存')
   } catch (e) {
     err.value = explain(e)
   } finally {
@@ -154,12 +198,12 @@ async function saveFollow() {
     <div class="editor-body" v-if="visited.has(1)" v-show="tab === 1">
       <Album :h="h" :reload="reload" @busy="(v) => (busy = v)" />
     </div>
-    <div class="editor-body" v-if="visited.has(2)" v-show="tab === 2">
+    <div class="editor-body" ref="timeline" v-if="visited.has(2)" v-show="tab === 2">
       <form class="follow-form" @submit.prevent="saveFollow">
         <div class="sect"><h3>写跟进</h3></div>
         <div class="form-grid">
-          <label class="s6"
-            >跟进事项<select v-model="follow.subject">
+          <label class="s3"
+            >跟进事项<select v-model="follow.subject" :disabled="busy">
               <option
                 v-for="s in ['房东沟通', '看房安排', '房屋维护', '租客沟通', '到访核实', '其他']"
                 :key="s"
@@ -168,13 +212,33 @@ async function saveFollow() {
               </option>
             </select></label
           >
-          <label class="s6"
-            >跟进方式<select v-model="follow.method">
+          <label class="s3"
+            >跟进方式<select v-model="follow.method" :disabled="busy">
               <option v-for="s in ['电话', '微信', '面谈', '上门', '其他']" :key="s">{{ s }}</option>
             </select></label
           >
+          <label class="s3"
+            >下次跟进（选填）
+            <input
+              type="date"
+              aria-label="下次跟进日期"
+              v-model="follow.nextDate"
+              :disabled="busy"
+              max="9999-12-31"
+            />
+          </label>
+          <label class="s3"
+            >负责人
+            <select aria-label="待办负责人" v-model="follow.assigneeId" :disabled="busy || !follow.nextDate">
+              <option :value="null">{{ session.user?.name }}（我）</option>
+              <option v-for="person in teammates" :key="person.id" :value="person.id">
+                {{ person.name }}
+              </option>
+            </select>
+          </label>
         </div>
         <textarea
+          :readonly="busy"
           required
           v-model="follow.content"
           aria-label="跟进内容"
@@ -183,7 +247,9 @@ async function saveFollow() {
           placeholder="这次沟通的结果、需要跟进的事项…"
         />
         <div class="between">
-          <small>记录将保存至当前房源的跟进日志</small
+          <small>{{
+            follow.nextDate ? '保存后会为负责人创建跟进待办' : '填写下次跟进日期可同时创建待办'
+          }}</small
           ><button class="primary" :disabled="busy"><MessageSquareText />保存跟进</button>
         </div>
       </form>
@@ -192,13 +258,23 @@ async function saveFollow() {
         <small>共 {{ notes.length }} 条</small>
       </div>
       <div v-if="!notes.length" class="empty">还没有跟进记录</div>
-      <article class="timeline" v-for="t in notes" :key="t.id">
+      <article
+        class="timeline"
+        :class="{ 'selected-task': t.id === focusTask }"
+        v-for="t in notes"
+        :key="t.id"
+      >
         <div class="row">
           <strong>{{ t.authorName }}</strong
           ><span class="id-tag">{{ t.subject }} · {{ t.method }}</span
           ><small>{{ dateText(t.createdAt) }}</small>
         </div>
         <p>{{ t.content }}</p>
+        <div class="row" v-if="t.nextDate">
+          <span class="badge" :class="t.done ? 'green' : 'sky'">{{ t.done ? '已完成' : '待跟进' }}</span>
+          {{ t.nextDate }} · {{ t.assigneeName || '未指派' }}
+          <button v-if="!t.done" class="link" :disabled="busy" @click="complete(t.id)">标记完成</button>
+        </div>
       </article>
     </div>
     <History v-if="tab === 3 && h.id" :id="h.id" />
@@ -236,3 +312,12 @@ async function saveFollow() {
     />
   </Modal>
 </template>
+
+<style scoped>
+.selected-task {
+  border-color: var(--blue);
+  background: #f6f9fe;
+  padding-right: 12px;
+  border-radius: 0 8px 8px 0;
+}
+</style>

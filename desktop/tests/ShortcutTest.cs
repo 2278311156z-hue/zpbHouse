@@ -22,7 +22,7 @@ namespace Qiju
             string shared = Directory.CreateDirectory(Path.Combine(root, "公共桌面")).FullName;
             string folder = Directory.CreateDirectory(Path.Combine(root, "房屋 管理")).FullName;
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
-            foreach (string name in new[] { "栖居管理系统", "栖居管理服务端" })
+            foreach (string name in new[] { "栖居房屋管理系统", "栖居房屋管理服务端" })
             {
                 string exe = Path.Combine(folder, name + ".exe");
                 string link = Path.Combine(desktop, name + ".lnk");
@@ -47,9 +47,9 @@ namespace Qiju
             Marshal.ReleaseComObject(shell);
             Check(Directory.GetFiles(desktop).Length == 0, "left temporary files");
             string other = Directory.CreateDirectory(Path.Combine(root, "其他")).FullName;
-            string unrelated = Path.Combine(desktop, "栖居管理系统.lnk");
+            string unrelated = Path.Combine(desktop, "栖居房屋管理系统.lnk");
             File.WriteAllText(unrelated, "preserve");
-            Shortcut.Ensure(Path.Combine(folder, "栖居管理系统.exe"), desktop, other);
+            Shortcut.Ensure(Path.Combine(folder, "栖居房屋管理系统.exe"), desktop, other);
             Check(File.ReadAllText(unrelated) == "preserve", "overwrote unrelated file");
             Shortcut.Ensure(Path.Combine(root, "ShortcutTest.exe"), desktop, other);
             Check(Directory.GetFiles(desktop).Length == 1, "created link for wrong executable");

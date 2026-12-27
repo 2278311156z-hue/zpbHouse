@@ -50,7 +50,7 @@ class Smoke
     static async Task Check(Form server)
     {
         var data = Path.Combine(Root, "模拟 目录");
-        var client = @"client\栖居管理系统.exe";
+        var client = @"client\栖居房屋管理系统.exe";
         try
         {
             await WaitUntil(() => Get(server, "enter").Enabled, "Server did not become healthy.");
@@ -109,7 +109,7 @@ class Smoke
             Environment.SetEnvironmentVariable("SERVER_ADDRESS", "127.0.0.1");
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var server = NewWindow("栖居管理服务端.exe", "Server", false))
+            using (var server = NewWindow("栖居房屋管理服务端.exe", "Server", false))
             {
                 server.GetType().GetField("data", Internal).SetValue(server, Path.Combine(Root, "模拟 目录"));
                 server.Shown += async delegate { await Check(server); };

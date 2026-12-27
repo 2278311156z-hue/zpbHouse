@@ -12,6 +12,7 @@ import {
   ArrowUpDown,
   X,
   MessageSquareText,
+  CalendarCheck,
 } from '@lucide/vue'
 import { useHouseList } from './composables/useHouseList'
 import { houses } from './api/houses'
@@ -19,6 +20,7 @@ import { session, toast, explain, alertText } from './api'
 import { type House, recent, createHouseDraft, statusColor, describeHouse } from './models/house'
 import { dateText, formatMoney, address } from './utils/format'
 import Details from './Details.vue'
+import FollowTasks from './views/houses/FollowTasks.vue'
 import ExcelTools from './ExcelTools.vue'
 import Modal from './Modal.vue'
 import { getDirectory, type Directory, type Selection } from './addresses'
@@ -28,11 +30,20 @@ const props = defineProps<{ selection?: Selection }>()
 const emit = defineEmits<{ 'clear-selection': [] }>()
 
 const more = ref(false)
+const tasksOpen = ref(false)
+const taskError = ref('')
+
+function toggleTasks(open: boolean) {
+  detailRequest++
+  taskError.value = ''
+  tasksOpen.value = open
+}
 const notice = ref('')
 const deleting = ref<House>()
 const saving = ref(false)
 const edit = ref<House>()
 const initial = ref(0)
+const focusTask = ref<number>()
 let detailRequest = 0
 
 const {
@@ -73,11 +84,16 @@ function recycle() {
   toggleTrash()
 }
 
-async function openHouse(house: House, action: 'edit' | 'follow' | 'remove' = 'edit') {
+async function openHouse(
+  house: House | number,
+  action: 'edit' | 'follow' | 'remove' = 'edit',
+  taskId?: number,
+) {
   const id = ++detailRequest
+  taskError.value = ''
   try {
     const [data, book] = await Promise.all([
-      house.id ? houses.detail(house.id) : house,
+      typeof house === 'number' ? houses.detail(house) : house,
       action === 'remove' ? undefined : getDirectory(),
     ])
     if (id !== detailRequest || trash.value) return
@@ -87,16 +103,19 @@ async function openHouse(house: House, action: 'edit' | 'follow' | 'remove' = 'e
       return
     }
     directory.value = book
-    if (!house.id && book) {
+    if (!data.id && book) {
       const selected = book.communities.find((c) => c.id === props.selection?.id)
       data.district =
         book.districts.find((d) => d.id === (selected?.districtId || book.defaultDistrictId))?.name || ''
       data.community = selected?.name || ''
     }
     initial.value = action === 'follow' ? 2 : 0
+    focusTask.value = taskId
     edit.value = data
   } catch (e) {
-    if (id === detailRequest) alertText.value = explain(e)
+    if (id !== detailRequest) return
+    if (tasksOpen.value) taskError.value = explain(e)
+    else alertText.value = explain(e)
   }
 }
 async function changeArchiveState(id: number, action: 'restore' | 'remove') {
@@ -130,6 +149,14 @@ onBeforeUnmount(() => {
       <h1>{{ trash ? '房源回收站' : '房源管理' }}</h1>
     </div>
     <div class="row">
+      <button
+        v-if="!trash"
+        aria-label="跟进待办"
+        title="数字为我负责的已逾期和今天待办数"
+        @click="toggleTasks(true)"
+      >
+        <CalendarCheck />跟进待办<span class="due-count" v-if="result?.dueTasks">{{ result.dueTasks }}</span>
+      </button>
       <ExcelTools v-if="!trash && session.user?.admin" :query="params" @changed="load(1)" />
       <button class="primary" v-if="!trash" :disabled="!result" @click="openHouse(createHouseDraft())">
         <Plus />新增房源
@@ -250,7 +277,7 @@ onBeforeUnmount(() => {
             v-for="(house, index) in rows"
             :key="house.id"
             :data-code="house.code"
-            @click="!trash && openHouse(house)"
+            @click="!trash && openHouse(house.id)"
             :class="{ clickable: !trash }"
           >
             <td class="sequence">{{ (page - 1) * Number(size) + index + 1 }}</td>
@@ -262,7 +289,7 @@ onBeforeUnmount(() => {
                   class="link house-title"
                   :title="'编辑房源 · ' + address(house)"
                   aria-label="编辑"
-                  @click.stop="openHouse(house)"
+                  @click.stop="openHouse(house.id)"
                 >
                   <strong>{{ address(house) }}</strong>
                 </button>
@@ -304,7 +331,12 @@ onBeforeUnmount(() => {
                 <ArchiveRestore />恢复
               </button>
               <div v-else class="ops">
-                <button class="link" aria-label="写跟进" title="写跟进" @click="openHouse(house, 'follow')">
+                <button
+                  class="link"
+                  aria-label="写跟进"
+                  title="写跟进"
+                  @click="openHouse(house.id, 'follow')"
+                >
                   <MessageSquareText :size="15" />跟进
                 </button>
                 <button
@@ -312,7 +344,7 @@ onBeforeUnmount(() => {
                   class="icon remove"
                   aria-label="删除房源"
                   title="移入回收站"
-                  @click="openHouse(house, 'remove')"
+                  @click="openHouse(house.id, 'remove')"
                 >
                   <Trash2 :size="15" />
                 </button>
@@ -349,10 +381,20 @@ onBeforeUnmount(() => {
       </div>
     </footer>
   </section>
+  <FollowTasks
+    v-if="tasksOpen"
+    :revision="result?.revision"
+    :open-error="taskError"
+    @close="toggleTasks(false)"
+    @open="(houseId, taskId) => openHouse(houseId, 'follow', taskId)"
+    @changed="load(page)"
+  />
   <Details
+    :people="people"
     v-if="edit && directory"
     :house="edit"
     :initial="initial"
+    :focus-task="focusTask"
     @close="edit = undefined"
     :directory="directory"
     :next-code="result?.nextCode"
@@ -380,3 +422,14 @@ onBeforeUnmount(() => {
     </div>
   </Modal>
 </template>
+
+<style scoped>
+.due-count {
+  background: #fff0ec;
+  color: #bd441d;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+</style>

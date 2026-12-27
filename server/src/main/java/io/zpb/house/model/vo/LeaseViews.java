@@ -22,6 +22,23 @@ public final class LeaseViews {
 
     public record Detail(Lease lease, List<Bill> bills, List<Entry> payments, String today) {}
 
+    /** 所有金额以分计。账单按应收日归属，现金按实际收付日归属。 */
+    public record RentStatistics(
+            String period,
+            String today,
+            int billCount,
+            int unpaidCount,
+            long billed,
+            long paid,
+            long overdue,
+            long collected,
+            long refunded,
+            String revision) {
+        public String getMonth() {
+            return period.length() == 7 ? period : "";
+        }
+    }
+
     public record Settlement(long version, long total, long rentalDifference, long held) {}
 
     public record Page(List<Lease> items, int page, Map<String, Integer> counts, String today, String revision) {}

@@ -16,6 +16,7 @@ import io.zpb.house.service.AccountService;
 import io.zpb.house.service.BackupMirror;
 import io.zpb.house.service.BackupService;
 import io.zpb.house.service.LeaseQueries;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,9 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,6 +107,30 @@ final class BackupTest {
         return backups.create("manual", System.currentTimeMillis(), null);
     }
 
+    private Path zip(String id) {
+        return temp.resolve("backups").resolve(id + ".zip");
+    }
+
+    private Path unpack(BackupFiles.Item item) throws IOException {
+        Path folder = Files.createTempDirectory(temp, "flat-");
+        try (var zip = new ZipFile(zip(item.id()).toFile())) {
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                assertTrue(entry.getName().startsWith(item.id() + "/"));
+                if (entry.isDirectory()) continue;
+                var file = folder.resolve(entry.getName().substring(item.id().length() + 1))
+                        .normalize();
+                assertTrue(file.startsWith(folder));
+                Files.createDirectories(file.getParent());
+                try (var in = zip.getInputStream(entry)) {
+                    Files.copy(in, file);
+                }
+            }
+        }
+        return folder;
+    }
+
     private void rename(String name) throws SQLException {
         try (var c = db.open()) {
             FixtureSql.update(c, "UPDATE users SET name=? WHERE id=1", name);
@@ -132,7 +160,7 @@ final class BackupTest {
             assertTrue(Files.exists(temp.resolve("house.db-wal")));
             item = manual();
         }
-        var copy = temp.resolve("backups").resolve(item.id());
+        var copy = unpack(item);
         assertFalse(Files.exists(copy.resolve("license")));
         assertFalse(Files.isSameFile(full, copy.resolve("photos").resolve(full.getFileName())));
         Files.writeString(license, "real");
@@ -167,18 +195,18 @@ final class BackupTest {
     @Test
     void incompleteOrCorruptSnapshotCannotOverwriteLiveData() throws Exception {
         var item = manual();
-        var dir = temp.resolve("backups").resolve(item.id());
+        var dir = zip(item.id());
         rename("Current");
         assertThrows(IOException.class, () -> backups.prepare("../house.db"));
         backups.prepare(item.id());
-        Files.writeString(dir.resolve("photos").resolve(full.getFileName()), "bad");
+        Files.writeString(dir, "bad");
         db = new Db(temp.toString());
         assertTrue(db.restoreResult.startsWith("恢复失败"));
         assertEquals("Current", name());
         assertEquals("full", Files.readString(full));
         assertFalse(backups.hasPending());
         assertThrows(IOException.class, () -> backups.prepare(item.id()));
-        Files.writeString(dir.resolve("house.db"), "bad");
+        Files.writeString(dir, "invalid database");
         assertThrows(IOException.class, () -> backups.prepare(item.id()));
         Files.delete(thumb);
         assertThrows(IOException.class, this::manual);
@@ -234,7 +262,7 @@ final class BackupTest {
     }
 
     @Test
-    void automaticRetentionDoesNotRemoveManualOrQueuedRecovery() throws Exception {
+    void automaticAndManualBackupsShareTwoSlotsAndDoNotRemoveQueuedRecovery() throws Exception {
         var chosen = manual();
         long time = System.currentTimeMillis();
         for (int i = 0; i < 9; i++) {
@@ -242,8 +270,9 @@ final class BackupTest {
             backups.daily(time);
             time += Duration.ofDays(1).toMillis();
         }
-        assertEquals(8, backups.list().size());
-        assertTrue(backups.list().contains(chosen));
+        assertEquals(2, backups.list().size());
+        assertFalse(backups.list().contains(chosen));
+        assertFalse(Files.exists(zip(chosen.id())));
         var selected = backups.list().stream()
                 .filter(x -> x.kind().equals("auto"))
                 .findFirst()
@@ -306,6 +335,154 @@ final class BackupTest {
         assertEquals("missing", state.mirror().status());
     }
 
+    @Test
+    void archivesRequireLocalAdminAndCannotChangePendingRecovery() throws Exception {
+        var api = new BackupController(backupService());
+        var id = manual().id();
+        for (var local : List.of(true, false)) {
+            var forbidden = request(!local, local);
+            assertEquals(
+                    403,
+                    assertThrows(ApiError.class, () -> api.importZip(forbidden)).http());
+            assertEquals(
+                    403,
+                    assertThrows(ApiError.class, () -> api.exportZip(id, forbidden, new MockHttpServletResponse()))
+                            .http());
+        }
+        var admin = request(true, true);
+        backups.prepare(id);
+        assertEquals(
+                409, assertThrows(ApiError.class, () -> api.importZip(admin)).http());
+        assertEquals(
+                409,
+                assertThrows(ApiError.class, () -> api.exportZip(id, admin, new MockHttpServletResponse()))
+                        .http());
+        assertEquals(id, backups.pendingId());
+    }
+
+    @Test
+    void exportedZipImportsAsIndependentSnapshotAndOnlyRestoresAfterConfirmationAndRestart() throws Exception {
+        var api = new BackupController(backupService());
+        var original = manual();
+        var response = new MockHttpServletResponse();
+        api.exportZip(original.id(), request(true, true), response);
+        assertEquals("application/zip", response.getContentType());
+        rename("未恢复");
+        var local = request(true, true);
+        local.setContent(response.getContentAsByteArray());
+        var imported = api.importZip(local);
+        assertEquals(2, imported.items().size());
+        assertTrue(imported.items().contains(original));
+        var item = imported.items().stream()
+                .filter(i -> i.kind().equals("import"))
+                .findFirst()
+                .orElseThrow();
+        assertNotEquals(item.id(), original.id());
+        assertEquals(original.createdAt(), item.createdAt());
+        assertEquals(original.size(), item.size());
+        assertEquals("", imported.pending());
+        assertEquals("未恢复", name());
+        Files.writeString(full, "changed");
+        Files.delete(thumb);
+        api.restore(item.id(), local);
+        assertEquals(item.id(), await(api).pending());
+        db = new Db(temp.toString());
+        assertTrue(db.restoreResult.startsWith("已恢复"));
+        assertEquals("A", name());
+        assertEquals("full", Files.readString(full));
+        assertEquals("thumb", Files.readString(thumb));
+    }
+
+    @Test
+    void zipTransferExceedsPhotoUploadLimitAndRejectsOversizedOrTruncatedRequests() throws Exception {
+        var service = backupService();
+        var randomPhoto = new byte[16 * 1024 * 1024];
+        new java.util.Random(7).nextBytes(randomPhoto);
+        Files.write(full, randomPhoto);
+        var snapshot = manual();
+        var archive = temp.resolve("large.zip");
+        try (var output = Files.newOutputStream(archive)) {
+            service.exportZip(snapshot.id(), "127.0.0.1", output);
+        }
+        long length = Files.size(archive);
+        assertTrue(length > 15L * 1024 * 1024);
+        try (var input = Files.newInputStream(archive)) {
+            var result = service.importZip("127.0.0.1", input, length);
+            assertEquals(-1, Files.mismatch(archive, zip(result.importedId())));
+        }
+        try (var content = java.io.InputStream.nullInputStream()) {
+            assertEquals(
+                    413,
+                    assertThrows(ApiError.class, () -> service.importZip("127.0.0.1", content, 9L << 30))
+                            .http());
+            assertEquals(
+                    400,
+                    assertThrows(ApiError.class, () -> service.importZip("127.0.0.1", content, length))
+                            .http());
+        }
+        assertEquals("", service.state().importedId());
+        assertEquals(2, backups.list().size());
+    }
+
+    private byte[] archive(Path snapshot, String extra) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes);
+                var paths = Files.walk(snapshot)) {
+            for (var path : paths.filter(Files::isRegularFile).toList()) {
+                zip.putNextEntry(
+                        new ZipEntry(snapshot.relativize(path).toString().replace('\\', '/')));
+                Files.copy(path, zip);
+                zip.closeEntry();
+            }
+            if (extra != null) {
+                zip.putNextEntry(new ZipEntry(extra));
+                zip.write(1);
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    @Test
+    void acceptsFlatSnapshotButRejectsTraversalExtraFilesAndPartialUploadsWithoutLeavingStagingFiles()
+            throws Exception {
+        var api = new BackupController(backupService());
+        var local = request(true, true);
+        var root = temp.resolve("backups");
+        var snapshot = unpack(manual());
+        var valid = archive(snapshot, null);
+        local.setContent(valid);
+        assertEquals(2, api.importZip(local).items().size());
+        var before = backups.list();
+        for (var extra : List.of(
+                "../escape",
+                "photos\\..\\pending.txt",
+                "/outside",
+                "C:\\file",
+                "other/house.db",
+                "config",
+                "photos/" + UUID.randomUUID() + ".jpg")) {
+            local.setContent(archive(snapshot, extra));
+            assertEquals(
+                    400,
+                    assertThrows(ApiError.class, () -> api.importZip(local)).http());
+        }
+        local.setContent(java.util.Arrays.copyOf(valid, valid.length - 10));
+        assertEquals(
+                400, assertThrows(ApiError.class, () -> api.importZip(local)).http());
+        Files.writeString(snapshot.resolve("photos").resolve(full.getFileName()), "changed");
+        local.setContent(archive(snapshot, null));
+        assertEquals(
+                400, assertThrows(ApiError.class, () -> api.importZip(local)).http());
+        assertEquals("full", Files.readString(full));
+        assertEquals("", api.state().busy());
+        assertFalse(backups.hasPending());
+        assertEquals(before, backups.list());
+        try (var paths = Files.list(root)) {
+            assertEquals(2, paths.count());
+        }
+    }
+
     private BackupService backupService() {
         BackupDisks fakeDisks = dir -> mounted;
         return new BackupService(db, new BackupMirror(db, fakeDisks));
@@ -341,15 +518,6 @@ final class BackupTest {
         return path;
     }
 
-    private static void copySnapshot(Path source, Path target) throws IOException {
-        Files.createDirectories(target.getParent());
-        try (var entries = Files.walk(source)) {
-            for (var entry : entries.toList()) {
-                Files.copy(entry, target.resolve(source.relativize(entry)));
-            }
-        }
-    }
-
     @Test
     void reconnectCopiesOfflineSnapshotOnceAndSupportsStandardRestore() throws Exception {
         var local = request(true, true);
@@ -360,24 +528,18 @@ final class BackupTest {
         assertEquals("missing", offline.mirror().status());
         assertEquals(1, offline.items().size());
         String id = offline.items().getFirst().id();
-        Path original = temp.resolve("backups").resolve(id);
+        Path original = zip(id);
 
         Path volume = Files.createDirectory(disks.resolve("外接盘"));
         mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, true));
         api.mirror(local);
-        Path copy = synced(api, volume).resolve(id);
+        Path copy = synced(api, volume).resolve(id + ".zip");
         assertEquals(List.of(id), api.state().mirror().ids());
-        for (String name : List.of("house.db", "manifest.properties", "summary.txt")) {
-            assertEquals(-1, Files.mismatch(original.resolve(name), copy.resolve(name)), name);
-        }
-        for (Path photo : List.of(full, thumb)) {
-            Path target = copy.resolve("photos").resolve(photo.getFileName());
-            assertFalse(Files.isSameFile(photo, target));
-            assertEquals(-1, Files.mismatch(photo, target));
-        }
+        assertFalse(Files.isSameFile(copy, original));
+        assertEquals(-1, Files.mismatch(copy, original));
 
         // 只改文件时间，不破坏清单。重复扫描应复用完整快照。
-        Path database = copy.resolve("house.db");
+        Path database = copy;
         Files.setLastModifiedTime(database, FileTime.fromMillis(1_600_000_000_000L));
         var stamp = Files.getLastModifiedTime(database);
         api.mirror(local);
@@ -386,7 +548,7 @@ final class BackupTest {
 
         // 模拟本机快照丢失，将异盘快照拷回备份目录，经过真实的校验和重启恢复流程。
         Files.move(original, temp.resolve("原快照"));
-        copySnapshot(copy, original);
+        Files.copy(copy, original);
         rename("恢复前");
         Files.writeString(full, "changed");
         Files.delete(thumb);
@@ -412,7 +574,7 @@ final class BackupTest {
         Path root = synced(source, volume);
         String id = source.state().mirror().ids().getFirst();
 
-        // 新机只有临时管理员与本机授权。恢复唯一输入是从异盘拷回的完整快照目录。
+        // 新机只有临时管理员与本机授权。恢复唯一输入是从异盘拷回的完整 ZIP。
         db = new Db(newHome.toString());
         TestServices.houses(db);
         var accounts = new AccountService(db);
@@ -424,7 +586,9 @@ final class BackupTest {
         mounted = List.of();
         var destination = new BackupController(backupService());
         assertTrue(destination.state().items().isEmpty());
-        copySnapshot(root.resolve(id), newHome.resolve("backups").resolve(id));
+        Files.copy(
+                root.resolve(id + ".zip"),
+                Files.createDirectories(newHome.resolve("backups")).resolve(id + ".zip"));
         assertEquals(id, destination.state().items().getFirst().id());
         destination.restore(id, local);
         assertEquals(id, await(destination).pending());
@@ -459,7 +623,7 @@ final class BackupTest {
     }
 
     @Test
-    void damagedPhotoStaysUnverifiedAcrossDailyRetriesAndRestartUntilRepaired() throws Exception {
+    void damagedZipStaysUnverifiedAcrossDailyRetriesAndRestartUntilRepaired() throws Exception {
         Path volume = Files.createDirectory(disks.resolve("复检盘"));
         mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, true));
         var service = backupService();
@@ -468,8 +632,10 @@ final class BackupTest {
         Path root = synced(api, volume);
         var previous = api.state().mirror();
         String id = previous.ids().getFirst();
-        Path mirrored = root.resolve(id).resolve("photos").resolve(full.getFileName());
-        Files.writeString(mirrored, "oops");
+        Path mirrored = root.resolve(id + ".zip");
+        byte[] damaged = Files.readAllBytes(mirrored);
+        damaged[100] ^= 1;
+        Files.write(mirrored, damaged);
         api.mirror(request(true, true));
         var result = await(api).mirror();
         assertEquals("error", result.status());
@@ -485,11 +651,9 @@ final class BackupTest {
         var retry = await(afterRestart);
         assertEquals("error", retry.mirror().status());
         assertFalse(retry.mirror().ids().contains(id));
-        assertEquals("oops", Files.readString(mirrored));
-        Path local = temp.resolve("backups").resolve(id).resolve("photos").resolve(full.getFileName());
-        assertEquals("full", Files.readString(local));
-
-        Files.writeString(mirrored, Files.readString(local));
+        assertArrayEquals(damaged, Files.readAllBytes(mirrored));
+        assertNotEquals(-1, Files.mismatch(zip(id), mirrored));
+        Files.copy(zip(id), mirrored, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         restarted.daily();
         synced(afterRestart, volume);
         assertTrue(afterRestart.state().mirror().ids().contains(id));
@@ -529,7 +693,7 @@ final class BackupTest {
         Path root = synced(api, volume);
         assertEquals(2, api.state().mirror().ids().size());
         for (var item : backups.list()) {
-            assertTrue(Files.isRegularFile(root.resolve(item.id()).resolve("house.db")));
+            assertTrue(Files.isRegularFile(root.resolve(item.id() + ".zip")));
         }
     }
 
@@ -558,8 +722,8 @@ final class BackupTest {
         Path volume = Files.createDirectory(disks.resolve("校验失败"));
         mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, false));
         var source = manual();
-        Path photo =
-                temp.resolve("backups").resolve(source.id()).resolve("photos").resolve(full.getFileName());
+        Path photo = zip(source.id());
+        byte[] original = Files.readAllBytes(photo);
         Files.writeString(photo, "损坏");
         var api = new BackupController(backupService());
         var admin = request(true, true);
@@ -571,7 +735,7 @@ final class BackupTest {
         try (var children = Files.list(folder)) {
             assertEquals(0, children.count());
         }
-        Files.writeString(photo, "full");
+        Files.write(photo, original);
         api.mirror(admin);
         assertEquals(folder, synced(api, volume));
         assertEquals(List.of(source.id()), api.state().mirror().ids());
@@ -601,7 +765,7 @@ final class BackupTest {
         restarted.mirror(request(true, true));
         Path destination = synced(restarted, moved);
         assertTrue(Files.isSameFile(moved.resolve(relative), destination));
-        assertTrue(Files.exists(destination.resolve(originalId).resolve("house.db")));
+        assertTrue(Files.exists(destination.resolve(originalId + ".zip")));
         assertEquals(2, restarted.state().mirror().ids().size());
         try (var contents = Files.list(first)) {
             assertEquals(0, contents.count());
@@ -628,18 +792,97 @@ final class BackupTest {
                 .findFirst()
                 .orElseThrow()
                 .id();
-        assertTrue(Files.isRegularFile(root.resolve(firstId).resolve("house.db")));
-        assertTrue(Files.notExists(root.resolve(autoId)));
+        assertTrue(Files.isRegularFile(root.resolve(firstId + ".zip")));
+        assertTrue(Files.notExists(root.resolve(autoId + ".zip")));
 
         mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, false));
         api.mirror(request(true, true));
         synced(api, volume);
         assertEquals(Set.of(firstId, autoId), Set.copyOf(api.state().mirror().ids()));
-        assertTrue(Files.isRegularFile(root.resolve(autoId).resolve("house.db")));
+        assertTrue(Files.isRegularFile(root.resolve(autoId + ".zip")));
     }
 
     @Test
-    void dailyMirrorRetainsSevenAutomaticSnapshotsAndKeepsManualBackup() throws Exception {
+    void retainsNewlyImportedOldZipAndRestoredTargetAlongsideSafetyOnBothDisks() throws Exception {
+        Path volume = Files.createDirectory(disks.resolve("移动盘"));
+        mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, true));
+        var local = request(true, true);
+        var api = new BackupController(backupService());
+        var old = backups.create("manual", 1600000000000L, null);
+        byte[] original = Files.readAllBytes(zip(old.id()));
+        rename("稍后恢复");
+        api.create();
+        var root = synced(api, volume);
+        api.create();
+        synced(api, volume);
+        assertFalse(Files.exists(zip(old.id())));
+        assertFalse(Files.exists(root.resolve(old.id() + ".zip")));
+        local.setContent(original);
+        var imported = api.importZip(local);
+        synced(api, volume);
+        assertEquals(2, imported.items().size());
+        assertEquals(imported.importedId(), imported.items().getFirst().id());
+        assertEquals(old.createdAt(), imported.items().getFirst().createdAt());
+        api.create();
+        synced(api, volume);
+        assertEquals(imported.importedId(), api.state().items().getLast().id());
+        api.restore(imported.importedId(), local);
+        assertEquals(imported.importedId(), await(api).pending());
+        db = new Db(temp.toString());
+        assertEquals("A", name());
+        var restarted = backupService();
+        restarted.daily();
+        var afterRestart = new BackupController(restarted);
+        synced(afterRestart, volume);
+        var items = afterRestart.state().items();
+        assertEquals(
+                List.of("safety", "import"),
+                items.stream().map(BackupFiles.Item::kind).toList());
+        assertEquals(imported.importedId(), items.getLast().id());
+        for (var folder : List.of(root, temp.resolve("backups"))) {
+            try (var entries = Files.list(folder)) {
+                assertEquals(
+                        items.stream().map(item -> item.id() + ".zip").collect(Collectors.toSet()),
+                        entries.map(path -> path.getFileName().toString()).collect(Collectors.toSet()));
+            }
+        }
+    }
+
+    @Test
+    void oldDirectoriesAndCustomerFilesSurviveRotationAndFailedWrites() throws Exception {
+        var first = manual();
+        Path root = temp.resolve("backups");
+        String legacyId = "1600000000000-auto-000000000001";
+        var folder = Files.move(unpack(first), root.resolve(legacyId));
+        Path customer = Files.copy(zip(first.id()), root.resolve("1600000000000-manual-000000000002.zip"));
+        Path unrelated = Files.writeString(root.resolve("说明.txt"), "无关文件");
+        manual();
+        manual();
+        List<BackupFiles.Item> retained = backups.managed();
+        assertEquals(2, retained.size());
+        Files.delete(thumb);
+        assertThrows(IOException.class, this::manual);
+        assertEquals(retained, backups.managed());
+        try (var entries = Files.list(root)) {
+            assertEquals(5, entries.count());
+        }
+        Files.writeString(thumb, "thumb");
+        var legacy = backups.list().stream()
+                .filter(item -> item.id().equals(legacyId))
+                .findFirst()
+                .orElseThrow();
+        assertFalse(legacy.archive());
+        rename("原库");
+        backups.prepare(legacy.id());
+        db = new Db(temp.toString());
+        assertEquals("A", name());
+        assertTrue(Files.exists(folder.resolve("house.db")));
+        assertTrue(Files.exists(customer));
+        assertEquals("无关文件", Files.readString(unrelated));
+    }
+
+    @Test
+    void dailyMirrorKeepsOnlyTheTwoLatestManagedZipsWithoutTouchingUserFiles() throws Exception {
         Path volume = Files.createDirectory(disks.resolve("备份盘"));
         mounted = List.of(new Volume(volume, volumeId, FREE_BYTES, false));
         var service = backupService();
@@ -652,19 +895,23 @@ final class BackupTest {
         String oldest = backups.list().getLast().id();
         api.mirror(request(true, true));
         Path root = synced(api, volume);
-        assertTrue(Files.exists(root.resolve(oldest)));
+        assertTrue(Files.exists(root.resolve(oldest + ".zip")));
+        Path untouched = Files.writeString(root.resolve("客户自存.zip"), "unchanged");
+        Path legacy = Files.createDirectory(root.resolve(manualBackup.id()));
 
         service.daily();
         synced(api, volume);
         var local = backups.list();
         assertEquals(
-                7, local.stream().filter(item -> item.kind().equals("auto")).count());
-        assertTrue(local.contains(manualBackup));
+                2, local.stream().filter(item -> item.kind().equals("auto")).count());
+        assertFalse(local.contains(manualBackup));
+        assertEquals("unchanged", Files.readString(untouched));
+        assertTrue(Files.isDirectory(legacy));
         var expected = local.stream().map(BackupFiles.Item::id).collect(Collectors.toSet());
         assertEquals(expected, Set.copyOf(api.state().mirror().ids()));
-        assertTrue(Files.notExists(root.resolve(oldest)));
+        assertTrue(Files.notExists(root.resolve(oldest + ".zip")));
         for (String id : expected) {
-            assertTrue(Files.isRegularFile(root.resolve(id).resolve("house.db")));
+            assertTrue(Files.isRegularFile(root.resolve(id + ".zip")));
         }
     }
 }

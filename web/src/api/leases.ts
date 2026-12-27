@@ -1,10 +1,34 @@
 import { api } from '../api'
 import type { House } from '../models/house'
-import type { Lease, LeaseFields, LeasePage, Detail, Settlement } from '../types/lease'
+import type { Lease, LeaseFields, LeasePage, Detail, RentStatistics, Settlement } from '../types/lease'
 
 export function getLeases(query: string, tab: string, page: number, size: number) {
   const params = new URLSearchParams({ q: query.trim(), tab, page: String(page), size: String(size) })
   return api<LeasePage>('leases?' + params)
+}
+
+export async function getRentStatistics(period: string) {
+  const report = await api<RentStatistics>('leases/rent-statistics?period=' + encodeURIComponent(period))
+  if (!report?.revision || report.period !== period || !/^\d{4}-\d{2}-\d{2}$/.test(report.today)) {
+    throw new Error('请重新选择统计范围')
+  }
+  const values = [
+    report.billCount,
+    report.unpaidCount,
+    report.billed,
+    report.paid,
+    report.overdue,
+    report.collected,
+    report.refunded,
+  ]
+  if (
+    !values.every((value) => Number.isSafeInteger(value) && value >= 0) ||
+    report.unpaidCount > report.billCount ||
+    report.paid + report.overdue > report.billed
+  ) {
+    throw new Error('收租统计结果异常，请重试')
+  }
+  return report
 }
 
 export function getLease(id: number) {

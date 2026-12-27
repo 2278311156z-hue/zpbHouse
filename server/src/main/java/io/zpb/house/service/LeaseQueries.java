@@ -8,10 +8,12 @@ import io.zpb.house.dao.entity.LeasePageFilter;
 import io.zpb.house.exception.ApiError;
 import io.zpb.house.model.LeaseModels.Bill;
 import io.zpb.house.model.LeaseModels.Lease;
+import io.zpb.house.model.RentPeriod;
 import io.zpb.house.model.SearchKey;
 import io.zpb.house.model.vo.LeaseViews.Detail;
 import io.zpb.house.model.vo.LeaseViews.Entry;
 import io.zpb.house.model.vo.LeaseViews.Page;
+import io.zpb.house.model.vo.LeaseViews.RentStatistics;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -55,6 +57,19 @@ public final class LeaseQueries {
                             .map(row -> LeaseService.read(row, day, null))
                             .toList();
             return new Page(items, current, counts, day.toString(), HousePageService.revision(c, day));
+        });
+    }
+
+    /** 按应收日统计账单，并在同一事务按实际收付日汇总租金流水。 */
+    public RentStatistics rentStatistics(String value) throws SQLException {
+        var period = RentPeriod.parse(value);
+        return transactions.read(c -> {
+            LocalDate day = today();
+            var summary = new RentSummary(period, day);
+            for (var terms : LeaseRepository.rentTerms(c, period)) {
+                summary.add(terms);
+            }
+            return summary.report(LeaseRepository.rentCash(c, period), HousePageService.revision(c, day));
         });
     }
 

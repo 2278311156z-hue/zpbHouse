@@ -710,13 +710,6 @@ main {
     inset 0 1px #ffffff1f,
     0 2px 4px #174ec31c;
 }
-.page-title button.refresh {
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: white;
-  width: 36px;
-  height: 36px;
-}
 .get-client {
   display: inline-flex;
   align-items: center;

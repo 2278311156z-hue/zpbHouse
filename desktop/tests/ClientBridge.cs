@@ -274,7 +274,7 @@ namespace Qiju
                     work.Show();
                     await Wait(() => work.failures == 1 && work.ChangeServer && work.IsDisposed);
                 }
-                File.WriteAllText("result.txt", "OK: encrypted remember, isolation, long Unicode password, reopen and forget, isolated setup, full layout, blocked popup/navigation, invalid messages, cancel retained unsaved input, switch, saved server unavailable, offline recovery.");
+                File.WriteAllText("result.txt", "OK " + (IntPtr.Size * 8) + "-bit: encrypted remember, isolation, long Unicode password, reopen and forget, isolated setup, full layout, blocked popup/navigation, invalid messages, cancel retained unsaved input, switch, saved server unavailable, offline recovery.");
             }
             catch (Exception ex)
             {

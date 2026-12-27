@@ -75,7 +75,7 @@ record ClientReleasePackage(long build, byte[] update, byte[] download, String d
                     var content = part(zip, name, remaining);
                     remaining -= content.length;
                     if (!lines[i + 2].equals(name + " " + hex.formatHex(sha.digest(content)))) throw invalid();
-                    var entry = new ZipEntry(name.equals("HouseClient.exe") ? "栖居管理系统.exe" : name);
+                    var entry = new ZipEntry(name.equals("HouseClient.exe") ? "栖居房屋管理系统.exe" : name);
                     entry.setTimeLocal(LocalDateTime.of(2000, 1, 1, 0, 0)); // 固定时间以保持重启前后校验值一致。
                     out.putNextEntry(entry);
                     out.write(content);

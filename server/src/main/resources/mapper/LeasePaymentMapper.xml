@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="io.zpb.house.dao.mapper.LeasePaymentMapper">
+  <select id="rentCash" resultType="io.zpb.house.dao.entity.RentCash">
+    SELECT COALESCE(SUM(delta) FILTER (WHERE delta &gt; 0), 0) AS collected,
+           COALESCE(SUM(-delta) FILTER (WHERE delta &lt; 0), 0) AS refunded
+    FROM lease_payments
+    WHERE category = '租金' AND voided_by IS NULL AND paid_on BETWEEN #{start} AND #{end}
+  </select>
+
   <select id="forLease" resultType="io.zpb.house.dao.mapper.LeasePaymentMapper$Payment">
     SELECT p.id, p.category, p.delta, p.paid_on, p.note, a.name AS operator, p.created_at,
            v.name AS voided_by, COALESCE(p.voided_at, 0) AS voided_at, p.reason

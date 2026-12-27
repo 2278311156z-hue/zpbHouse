@@ -1,8 +1,9 @@
 export type Snapshot = {
   id: string
-  kind: 'auto' | 'manual' | 'safety'
+  kind: 'auto' | 'manual' | 'safety' | 'import'
   createdAt: number
   size: number
+  archive?: boolean
 }
 
 export const mirrorStatuses = [
@@ -31,5 +32,6 @@ export type BackupState = {
   error: string
   // 旧版服务端只提供本机备份列表。
   localPath?: string
+  importedId?: string
   mirror?: BackupMirror
 }

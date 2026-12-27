@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.ServiceProcess;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -14,8 +15,15 @@ namespace Qiju
         const string ServiceName = "QijuHouseServer";
         const int StartupRowHeight = 36;
         Label startupState, sleepState, recoveryState;
-        readonly string data = Path.Combine(Environment.GetFolderPath(
-            Environment.SpecialFolder.CommonApplicationData), "QijuHouse");
+        readonly ServiceFolders folders = new ServiceFolders(Path.Combine(Environment.GetFolderPath(
+            Environment.SpecialFolder.CommonApplicationData), "QijuHouse"));
+        string data
+        {
+            get
+            {
+                return folders.Data;
+            }
+        }
         bool changing;
 
         partial void ConfigureStartup()
@@ -68,14 +76,54 @@ namespace Qiju
         {
             menu.Items.Add("退出控制台（服务继续运行）", null, delegate
             {
-                Close();
-            });
+                ExitConsole();
+            }).Name = "exit";
             timer.Tick += ProbeService;
             Shown += delegate
             {
+                if (quiet)
+                    ToTray(false);
                 timer.Start();
                 ProbeService(this, EventArgs.Empty);
             };
+        }
+
+        async Task<bool> PrepareFolder(string path)
+        {
+            if (ServiceFolders.CanList(path))
+                return true;
+
+            // Windows 管理员的普通桌面进程同样会受到 UAC 令牌过滤。
+            // 不提升控制台或客户端，读权限只授予当前交互账号。
+            SecurityIdentifier user;
+            string account;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            {
+                user = identity.User;
+                account = identity.Name;
+            }
+            string notice = "是否允许 Windows 账号 " + account + " 长期只读访问以下目录？\n\n"
+                + path + "\n权限范围包括该目录中的所有备份。\n\n"
+                + "包含账号和业务数据，请仅授权给可信的维护人员。确认后需由 Windows 管理员批准。";
+            if (MessageBox.Show(this, notice, "申请目录只读权限", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return false;
+            try
+            {
+                using (var process = Process.Start(folders.ReadGrant(path, user)))
+                {
+                    await Task.Run(() => process.WaitForExit());
+                    if (process.ExitCode != 0 || !ServiceFolders.CanList(path))
+                        throw new UnauthorizedAccessException("未取得读取权限，请联系 Windows 管理员检查该目录的安全设置。");
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                if (ex.NativeErrorCode != 1223)
+                    throw;
+                return false;
+            }
+            return true;
         }
 
         void Toggle(object sender, EventArgs args)
@@ -86,7 +134,7 @@ namespace Qiju
                 ChangeService("stop " + ServiceName);
         }
 
-        // 仅启动和停止服务时提升 sc.exe 权限，客户端仍以普通用户运行。
+        // 启动和停止服务时仅提升 sc.exe 权限，客户端仍以普通用户运行。
         async void ChangeService(string command)
         {
             if (changing)
@@ -153,7 +201,7 @@ namespace Qiju
                 SetIndicator(sleepState, "防睡眠未确认", Ui.Muted);
                 timer.Interval = 4000;
                 toggle.Enabled = false;
-                Unavailable("无法读取服务", "请检查 Windows 服务“栖居管理服务端”，或重新运行安装程序进行修复。", true);
+                Unavailable("无法读取服务", "请检查 Windows 服务“栖居房屋管理服务端”，或重新运行安装程序进行修复。", true);
             }
             finally { probing = false; }
         }
@@ -173,7 +221,7 @@ namespace Qiju
             started = DateTime.MinValue;
             retrying = false;
             if (stopped)
-                Unavailable("服务已停止", "点击“启动服务”恢复访问。若启动失败，请查看数据目录中的 server.log。", true);
+                Unavailable("服务已停止", "点击“启动服务”恢复访问。若启动失败，请联系管理员检查 %ProgramData%\\QijuHouse\\server.log。", true);
             else if (state == ServiceControllerStatus.StopPending)
                 Unavailable("正在停止", "正在关闭数据库，请稍候。", false);
             else
@@ -211,6 +259,52 @@ namespace Qiju
                 if (enter.Enabled || (DateTime.Now - started).TotalSeconds > 45)
                     Unavailable("连接异常", ex.Message, true);
             }
+        }
+    }
+
+    internal sealed class ServiceFolders
+    {
+        internal readonly string Data;
+        readonly string backups;
+
+        internal ServiceFolders(string data)
+        {
+            Data = Path.GetFullPath(data);
+            backups = Path.Combine(Data, "backups");
+        }
+
+        internal static bool CanList(string path)
+        {
+            try
+            {
+                // Directory.Exists 并不表示资源管理器能列出目录内容。
+                using (var entries = Directory.EnumerateFileSystemEntries(path).GetEnumerator())
+                    entries.MoveNext();
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        internal ProcessStartInfo ReadGrant(string path, SecurityIdentifier user)
+        {
+            string target = Path.GetFullPath(path);
+            if (!string.Equals(target, backups, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("仅可授权栖居的备份目录。");
+            if ((File.GetAttributes(Data) & FileAttributes.ReparsePoint) != 0 ||
+                (File.GetAttributes(backups) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("目录为链接，请联系管理员核对实际存储位置。");
+
+            // 只允许当前账号读取备份目录及其后代，不给数据库、日志授予权限。
+            return new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "icacls.exe"),
+                "\"" + target + "\" /grant *" + user.Value + ":(OI)(CI)R /L")
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
         }
     }
 }

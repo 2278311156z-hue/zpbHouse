@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS house_index (
 CREATE INDEX IF NOT EXISTS house_latest_note
 ON house_follows(house_id,created_at DESC,id DESC);
 --
+CREATE INDEX IF NOT EXISTS house_task_assignee
+ON house_follows(assignee_id,done,next_date,id,house_id) WHERE next_date<>'';
+--
 CREATE INDEX IF NOT EXISTS house_active_photos
 ON house_photos(house_id,cover DESC,position,id) WHERE removed_at IS NULL;
 --

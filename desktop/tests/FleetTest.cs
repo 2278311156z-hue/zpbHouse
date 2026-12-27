@@ -96,7 +96,7 @@ namespace Qiju
                 Check(watch.Elapsed.TotalSeconds >= 60 && sawBanner, "Countdown or notice failed");
                 Check(root == Path.Combine(Folder, "versions") && update.Build == expected && ClientUpdate.Cached(root).Build == expected, "Incorrect installation");
                 var file = update.VerifiedPath(root);
-                Check(Path.GetFileName(file) == "栖居管理系统.exe", "Wrong executable");
+                Check(Path.GetFileName(file) == "栖居房屋管理系统.exe", "Wrong executable");
                 using (var reader = new StreamReader(System.Reflection.Assembly.LoadFile(file).GetManifestResourceStream("Qiju.Build")))
                     Check(Int64.Parse(reader.ReadToEnd()) == expected, "Incorrect installed version");
                 var p = await new ClientHeartbeat(server, instanceId, Folder, expected).Send("updated");

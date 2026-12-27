@@ -2,6 +2,7 @@ package io.zpb.house.dao.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import io.zpb.house.dao.entity.LeasePaymentEntity;
+import io.zpb.house.dao.entity.RentCash;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 
@@ -17,6 +18,8 @@ public interface LeasePaymentMapper extends BaseMapper<LeasePaymentEntity> {
             String voidedBy,
             long voidedAt,
             String reason) {}
+
+    RentCash rentCash(@Param("start") String first, @Param("end") String last);
 
     List<Payment> forLease(@Param("leaseId") long leaseId);
 }

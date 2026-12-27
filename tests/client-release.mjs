@@ -123,9 +123,9 @@ with ZipFile(sys.argv[1]) as src, ZipFile(BytesIO(sys.stdin.buffer.read())) as o
     names=set(src.namelist())-{'manifest.sig','manifest.txt'}
     assert len(out.infolist())==len(names)==6
     for name in names:
-        renamed='栖居管理系统.exe' if name=='HouseClient.exe' else name
+        renamed='栖居房屋管理系统.exe' if name=='HouseClient.exe' else name
         assert out.read(renamed)==src.read(name), name
-    assert out.getinfo('栖居管理系统.exe').flag_bits & 0x800, 'UTF-8 filename required'
+    assert out.getinfo('栖居房屋管理系统.exe').flag_bits & 0x800, 'UTF-8 filename required'
 `,file],{input:data,windowsHide:true})
 }
 
@@ -141,11 +141,11 @@ async function publicDownloads(available){
   assert.match(page.headers.get('content-type'),/^text\/html/)
   const html=await page.text()
   assert.ok(html.includes('/client/download.zip')&&html.includes(String(build)))
-  assert.ok(html.includes('栖居管理系统.exe')&&!html.includes('HouseClient'))
+  assert.ok(html.includes('栖居房屋管理系统.exe')&&!html.includes('HouseClient'))
   assert.match(download.headers.get('content-type'),/^application\/zip/)
   const attachment=download.headers.get('content-disposition')
   assert.match(attachment,/^attachment;.*filename\*=UTF-8''/i)
-  assert.equal(decodeURIComponent(attachment.split("''").at(-1)),'栖居管理系统.zip')
+  assert.equal(decodeURIComponent(attachment.split("''").at(-1)),'栖居房屋管理系统.zip')
   const bytes=Buffer.from(await download.arrayBuffer())
   verifyInstaller(bytes)
   if(installer)assert.ok(bytes.equals(installer),'restart or rejected upload changed the download')
@@ -342,9 +342,9 @@ async function exerciseClientUi(){
     await page.getByRole('heading',{name:'下载员工客户端'}).waitFor()
     await page.screenshot({path:work+'/download.png'})
     const download=page.waitForEvent('download')
-    await page.getByRole('link',{name:'下载栖居管理系统'}).click()
+    await page.getByRole('link',{name:'下载栖居房屋管理系统'}).click()
     const artifact=await download
-    assert.equal(artifact.suggestedFilename(),'栖居管理系统.zip')
+    assert.equal(artifact.suggestedFilename(),'栖居房屋管理系统.zip')
     verifyInstaller(readFileSync(await artifact.path()))
     console.log('PASS forced publication, live device panel, switching to normal, manual update and download')
   }finally{await browser.close()}

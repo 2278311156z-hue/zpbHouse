@@ -36,7 +36,7 @@ namespace Qiju
             this.dataFolder = dataFolder;
             if (!demo && ServerChoice.ValidId(instance))
                 login = new SavedLogin(dataFolder, origin, instance);
-            string title = "栖居管理系统" + (demo ? "  |  本机演示" : "");
+            string title = "栖居房屋管理系统" + (demo ? "  |  本机演示" : "");
 #if TEST_UPDATE
             if (Client.JustUpdated) title += "  |  升级测试成功 · " + ClientUpdate.Current;
 #endif
@@ -46,6 +46,7 @@ namespace Qiju
             MinimumSize = new Size(Ui.D(700), Ui.D(510));
             WindowState = FormWindowState.Maximized;
             BackColor = Color.FromArgb(243, 246, 251);
+            WebViewLoader.Configure(dataFolder);
             view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
             Controls.Add(view);
 

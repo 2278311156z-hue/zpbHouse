@@ -122,10 +122,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 if (-not (Test-Path -LiteralPath $Sdk)) {
     [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $SdkZip).ProviderPath, $Sdk)
 }
-$Common = @('/nologo','/platform:x64','/target:winexe','/codepage:65001','/optimize+','/warnaserror+',
+$Common = @('/nologo','/platform:anycpu','/target:winexe','/codepage:65001','/optimize+','/warnaserror+',
     "/win32manifest:$PSScriptRoot\Desktop.manifest",'/reference:System.Web.Extensions.dll','/reference:System.Security.dll')
-& $Compiler @Common "/win32icon:$ServerIcon" "/resource:$Cache\QijuServer.png,Qiju.Header.png" "/out:$ServerDir\栖居管理服务端.exe" "$PSScriptRoot\Shortcut.cs" "$PSScriptRoot\Common.cs" "$PSScriptRoot\Server.cs" "$PSScriptRoot\Server.Portable.cs"
-if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居管理服务端.exe.' }
+& $Compiler @Common "/win32icon:$ServerIcon" "/resource:$Cache\QijuServer.png,Qiju.Header.png" "/out:$ServerDir\栖居房屋管理服务端.exe" "$PSScriptRoot\Shortcut.cs" "$PSScriptRoot\Common.cs" "$PSScriptRoot\Server.cs" "$PSScriptRoot\Server.Portable.cs"
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居房屋管理服务端.exe.' }
 . "$PSScriptRoot\ClientBundle.ps1"
 $signer = Get-HousePublisher
 $signer.Dispose()
@@ -138,7 +138,7 @@ if ($UpgradeSample) {
     $Common += '/define:TEST_UPDATE'
     $sampleDir = Join-Path $PSScriptRoot '..\测试升级包'
     $null = New-Item -ItemType Directory -Path $sampleDir -Force
-    $destination = Join-Path $sampleDir '栖居管理系统-测试升级包.zip'
+    $destination = Join-Path $sampleDir '栖居房屋管理系统-测试升级包.zip'
     Write-Output "Base $baseline -> test $buildNumber"
 }
 [IO.File]::WriteAllText($BuildFile,$buildNumber)
@@ -146,11 +146,11 @@ $Lib = Join-Path $Sdk 'lib\net462'
 $Core = Join-Path $Lib 'Microsoft.Web.WebView2.Core.dll'
 $Forms = Join-Path $Lib 'Microsoft.Web.WebView2.WinForms.dll'
 $ClientSources = & "$PSScriptRoot\ClientSources.ps1"
-& $Compiler @Common '/reference:System.IO.Compression.dll' "/resource:$PublicFile,Qiju.Publisher" "/resource:$BuildFile,Qiju.Build" "/win32icon:$ClientIcon" "/resource:$Cache\Qiju.png,Qiju.Header.png" "/reference:$Core" "/reference:$Forms" "/out:$ClientDir\栖居管理系统.exe" @ClientSources
-if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居管理系统.exe.' }
+& $Compiler @Common '/reference:System.IO.Compression.dll' "/resource:$Sdk\runtimes\win-x86\native\WebView2Loader.dll,Qiju.Loader.x86" "/resource:$PublicFile,Qiju.Publisher" "/resource:$BuildFile,Qiju.Build" "/win32icon:$ClientIcon" "/resource:$Cache\Qiju.png,Qiju.Header.png" "/reference:$Core" "/reference:$Forms" "/out:$ClientDir\栖居房屋管理系统.exe" @ClientSources
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居房屋管理系统.exe.' }
 Copy-Item -LiteralPath $Core,$Forms,"$Sdk\runtimes\win-x64\native\WebView2Loader.dll" -Destination $ClientDir -Force
 Copy-Item -LiteralPath "$Sdk\LICENSE.txt" -Destination "$ClientDir\WebView2-LICENSE.txt" -Force
 Copy-Item -LiteralPath "$Sdk\NOTICE.txt" -Destination "$ClientDir\WebView2-NOTICE.txt" -Force
 New-HouseClientBundle -Destination $destination
 if ($UpgradeSample) { Get-Item -LiteralPath $destination | Select-Object FullName,Length; return }
-Get-Item -LiteralPath "$ServerDir\栖居管理服务端.exe","$ClientDir\栖居管理系统.exe" | Select-Object FullName,Length
+Get-Item -LiteralPath "$ServerDir\栖居房屋管理服务端.exe","$ClientDir\栖居房屋管理系统.exe" | Select-Object FullName,Length

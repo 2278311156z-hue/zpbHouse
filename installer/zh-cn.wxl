@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <WixLocalization Culture="zh-cn" Codepage="936" xmlns="http://schemas.microsoft.com/wix/2006/localization">
-  <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}欢迎安装栖居管理系统</String>
+  <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}欢迎安装栖居房屋管理系统</String>
   <String Id="WelcomeDlgDescription">在门店主机上安装服务端和本机客户端。&#13;&#10;服务随开机自动启动，无需登录 Windows。&#13;&#10;员工电脑可从主机下载客户端。</String>
   <String Id="InstallDirDlgTitle">{\WixUI_Font_Title}选择安装位置</String>
   <String Id="InstallDirDlgDescription">建议使用默认位置，或选择仅管理员可写的本机目录。</String>
@@ -14,6 +14,6 @@
   <UI Dialog="ProgressDlg" Control="StatusLabel" Width="34" Height="18"/>
   <UI Dialog="ProgressDlg" Control="ActionText" X="54" Width="296" Height="18"/>
   <UI Dialog="ProgressDlg" Control="ProgressBar" Y="123"/>
-  <String Id="ExitDialogTitle">{\WixUI_Font_Bigger}栖居管理系统</String>
+  <String Id="ExitDialogTitle">{\WixUI_Font_Bigger}栖居房屋管理系统</String>
   <String Id="ExitDialogDescription">操作已完成。点击“完成”退出向导。</String>
 </WixLocalization>

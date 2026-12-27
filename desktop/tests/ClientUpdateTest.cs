@@ -116,9 +116,16 @@ namespace Qiju
             var cached = ClientUpdate.Cached(root);
             Check(cached != null && cached.Build == build, "startup reads installed version");
             var path = cached.VerifiedPath(root);
-            Check(path == Path.Combine(root, build.ToString(CultureInfo.InvariantCulture), "栖居管理系统.exe"),
+            Check(path == Path.Combine(root, build.ToString(CultureInfo.InvariantCulture), "栖居房屋管理系统.exe"),
                 "startup path is the verified executable in this test cache");
 
+            foreach (var previousName in new[] { "栖居管理系统.exe", "HouseClient.exe" })
+            {
+                var previous = Path.Combine(Path.GetDirectoryName(path), previousName);
+                File.Move(path, previous);
+                Check(cached.VerifiedPath(root) == previous, "legacy cache must still verify");
+                File.Move(previous, path);
+            }
             Reject(() => new ClientUpdate(Alter(original, "HouseClient.exe")), "changed executable in ZIP");
             Reject(() => new ClientUpdate(Alter(original, "manifest.sig")), "changed signature");
             Reject(() => new ClientUpdate(Alter(original, "manifest.txt")), "changed manifest");
@@ -139,7 +146,7 @@ namespace Qiju
                 Check(update.Build > build, "the sample must upgrade the actual base");
                 update.Install(root, build);
                 var target = ClientUpdate.Cached(root).VerifiedPath(root);
-                Check(Path.GetFileName(target) == "栖居管理系统.exe", "test cache executable name");
+                Check(Path.GetFileName(target) == "栖居房屋管理系统.exe", "test cache executable name");
                 var assembly = System.Reflection.Assembly.ReflectionOnlyLoad(File.ReadAllBytes(target));
                 using (var input = new StreamReader(assembly.GetManifestResourceStream("Qiju.Build")))
                     Check(Int64.Parse(input.ReadToEnd()) == update.Build, "test executable version");

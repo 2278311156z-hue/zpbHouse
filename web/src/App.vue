@@ -242,7 +242,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="login-panel">
       <section class="art">
-        <div class="brand"><img src="/assets/mark.svg" />栖居<span>房屋管理</span></div>
+        <div class="brand"><img src="/assets/mark.svg" />栖居<span>房屋管理系统</span></div>
         <h1>房源与跟进，<br />一处掌握。</h1>
         <div class="art-sub">局域网协作 · 本地数据存储</div>
         <img class="buildings" src="/assets/buildings.svg" alt="" />
@@ -354,7 +354,7 @@ onBeforeUnmount(() => {
   <div v-else class="shell" @click="menu = false">
     <header class="top">
       <div class="top-inner">
-        <div class="brand"><img src="/assets/mark.svg" />栖居<span>房屋管理</span></div>
+        <div class="brand"><img src="/assets/mark.svg" />栖居<span>房屋管理系统</span></div>
         <nav aria-label="主菜单">
           <template v-for="item in visibleTabs" :key="item.label">
             <button :class="{ current: page === item.key }" @click="navigate(item.key)">

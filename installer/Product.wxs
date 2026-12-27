@@ -1,11 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="$(var.ProductId)" Name="栖居管理系统 · 服务端" Language="2052" Codepage="936"
+  <?if $(sys.BUILDARCH) = x86 ?>
+    <?define ProgramFiles = "ProgramFilesFolder" ?>
+    <?define SystemFolder = "SystemFolder" ?>
+    <?define QuietExec = "WixQuietExec" ?>
+    <?define LinksGuid = "DE58A0CF-B360-45ED-9EC1-816A301BBB22" ?>
+    <?define StorageGuid = "DCC03DFF-303E-41A8-AB5F-D658302CE5FD" ?>
+  <?else?>
+    <?define ProgramFiles = "ProgramFiles64Folder" ?>
+    <?define SystemFolder = "System64Folder" ?>
+    <?define QuietExec = "WixQuietExec64" ?>
+    <?define LinksGuid = "53C2D587-EF44-44D0-BC71-838014D2E4A5" ?>
+    <?define StorageGuid = "D5791DA4-0500-46AA-9323-66C245860CF4" ?>
+  <?endif?>
+  <Product Id="$(var.ProductId)" Name="栖居房屋管理系统 · 服务端" Language="2052" Codepage="936"
            Version="$(var.Version)" Manufacturer="栖居" UpgradeCode="14FE9063-B857-47BD-948E-A42CD7EC7D6C">
     <Package InstallerVersion="500" InstallScope="perMachine" InstallPrivileges="elevated"
-             Compressed="yes" SummaryCodepage="936" Description="栖居管理系统（含主机客户端）"/>
+             Compressed="yes" SummaryCodepage="936" Description="栖居房屋管理系统（含主机客户端）"/>
     <MajorUpgrade Schedule="afterInstallInitialize"
-                  DowngradeErrorMessage="这台电脑已安装更高版本的栖居管理系统。请使用新版安装包。"/>
+                  DowngradeErrorMessage="这台电脑已安装更高版本的栖居房屋管理系统。请使用新版安装包。"/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
     <Icon Id="Server.ico" SourceFile="$(var.Icons)\QijuServer.ico"/>
     <Icon Id="Client.ico" SourceFile="$(var.Icons)\Qiju.ico"/>
@@ -14,11 +27,11 @@
     <SetProperty Id="ARPINSTALLLOCATION" Value="[HouseRoot]" After="CostFinalize" Sequence="execute"/>
     <Property Id="INSTALLDIR" Secure="yes">
       <RegistrySearch Id="PreviousFolder" Root="HKLM" Key="Software\Qiju\HouseServer"
-                      Name="InstallParent" Type="raw" Win64="yes"/>
+                      Name="InstallParent" Type="raw" Win64="$(var.Win64)"/>
     </Property>
     <Property Id="FRAMEWORK" Secure="yes">
       <RegistrySearch Id="Net48" Root="HKLM" Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"
-                      Name="Release" Type="raw" Win64="yes"/>
+                      Name="Release" Type="raw" Win64="$(var.Win64)"/>
     </Property>
     <Property Id="PORTABLEDB" Secure="yes">
       <DirectorySearch Id="OldFolder" Path="[%USERPROFILE]\.zpb\house" Depth="0">
@@ -30,17 +43,22 @@
         <FileSearch Id="MachineDatabase" Name="house.db"/>
       </DirectorySearch>
     </Property>
-    <Condition Message="请在 64 位 Windows 电脑上安装。">Installed OR VersionNT64</Condition>
+    <!-- 两种安装包共用升级和服务标识，阻止在同一台电脑上跨架构替换。 -->
+    <?if $(sys.BUILDARCH) = x86 ?>
+    <Condition Message="请在 64 位 Windows 上使用 x64 安装包。">Installed OR NOT VersionNT64</Condition>
+    <?else?>
+    <Condition Message="请在 32 位 Windows 上使用 x86 安装包。">Installed OR VersionNT64</Condition>
+    <?endif?>
     <Condition Message="请先安装 Microsoft .NET Framework 4.8 或更高版本。"><![CDATA[Installed OR (FRAMEWORK AND FRAMEWORK >= "#528040")]]></Condition>
     <Condition Message="发现免安装版房源数据。请先按迁移说明停服、备份并将完整数据复制到 [CommonAppDataFolder]QijuHouse，再运行本安装程序。">Installed OR WIX_UPGRADE_DETECTED OR NOT PORTABLEDB OR MACHINEDB</Condition>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProgramFiles64Folder">
+      <Directory Id="$(var.ProgramFiles)">
         <Directory Id="INSTALLDIR" Name="Qiju">
           <Directory Id="HouseRoot" Name="HouseServer">
-            <Component Id="Service" Guid="*" Win64="yes">
+            <Component Id="Service" Guid="*" Win64="$(var.Win64)">
               <File Id="HostExe" Source="$(var.Work)\Qiju.Service.exe" KeyPath="yes"/>
-              <ServiceInstall Id="InstallService" Name="QijuHouseServer" DisplayName="栖居管理服务端"
+              <ServiceInstall Id="InstallService" Name="QijuHouseServer" DisplayName="栖居房屋管理服务端"
                 Type="ownProcess" Start="auto" Account="NT AUTHORITY\LocalService" Vital="yes" ErrorControl="normal"
                 Description="提供栖居房源、租约、自动备份和局域网客户端服务。">
                 <ServiceDependency Id="Tcpip"/>
@@ -48,16 +66,16 @@
               <ServiceControl Id="ControlService" Name="QijuHouseServer" Start="install"
                               Stop="both" Remove="uninstall" Wait="yes"/>
             </Component>
-            <Component Id="Links" Guid="53C2D587-EF44-44D0-BC71-838014D2E4A5" Win64="yes">
+            <Component Id="Links" Guid="$(var.LinksGuid)" Win64="$(var.Win64)">
               <RegistryValue Root="HKLM" Key="Software\Qiju\HouseServer" Name="InstallParent"
                              Type="string" Value="[INSTALLDIR]" KeyPath="yes"/>
               <RemoveFolder Id="RemoveHouseMenu" Directory="HouseMenu" On="uninstall"/>
             </Component>
-            <Component Id="Console" Guid="*" Win64="yes">
-              <File Id="ConsoleExe" Source="$(var.Work)\栖居管理服务端.exe" KeyPath="yes">
-                <Shortcut Id="ServerDesktop" Directory="DesktopFolder" Name="栖居管理服务端"
+            <Component Id="Console" Guid="*" Win64="$(var.Win64)">
+              <File Id="ConsoleExe" Source="$(var.Work)\栖居房屋管理服务端.exe" KeyPath="yes">
+                <Shortcut Id="ServerDesktop" Directory="DesktopFolder" Name="栖居房屋管理服务端"
                           Advertise="yes" WorkingDirectory="HouseRoot" Icon="Server.ico"/>
-                <Shortcut Id="ServerMenu" Directory="HouseMenu" Name="栖居管理服务端"
+                <Shortcut Id="ServerMenu" Directory="HouseMenu" Name="栖居房屋管理服务端"
                           Advertise="yes" WorkingDirectory="HouseRoot" Icon="Server.ico"/>
               </File>
             </Component>
@@ -67,7 +85,7 @@
       <Directory Id="CommonAppDataFolder">
         <Directory Id="HouseData" Name="QijuHouse">
           <!-- No business files are MSI components. Keep this directory across upgrades and uninstall. -->
-          <Component Id="PersistentStorage" Guid="D5791DA4-0500-46AA-9323-66C245860CF4" Win64="yes" Permanent="yes">
+          <Component Id="PersistentStorage" Guid="$(var.StorageGuid)" Win64="$(var.Win64)" Permanent="yes">
             <CreateFolder>
               <PermissionEx Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)"/>
             </CreateFolder>
@@ -75,19 +93,19 @@
         </Directory>
       </Directory>
       <Directory Id="DesktopFolder"/>
-      <Directory Id="ProgramMenuFolder"><Directory Id="HouseMenu" Name="栖居管理系统"/></Directory>
+      <Directory Id="ProgramMenuFolder"><Directory Id="HouseMenu" Name="栖居房屋管理系统"/></Directory>
     </Directory>
     <DirectoryRef Id="ClientDir">
-      <Component Id="Client" Guid="*" Win64="yes">
+      <Component Id="Client" Guid="*" Win64="$(var.Win64)">
         <File Id="ClientExe" Source="$(var.Client)" KeyPath="yes">
-          <Shortcut Id="ClientDesktop" Directory="DesktopFolder" Name="栖居管理系统"
+          <Shortcut Id="ClientDesktop" Directory="DesktopFolder" Name="栖居房屋管理系统"
                     Advertise="yes" Arguments="http://127.0.0.1:9280/" WorkingDirectory="ClientDir" Icon="Client.ico"/>
-          <Shortcut Id="ClientMenu" Directory="HouseMenu" Name="栖居管理系统"
+          <Shortcut Id="ClientMenu" Directory="HouseMenu" Name="栖居房屋管理系统"
                     Advertise="yes" Arguments="http://127.0.0.1:9280/" WorkingDirectory="ClientDir" Icon="Client.ico"/>
         </File>
       </Component>
     </DirectoryRef>
-    <Feature Id="Complete" Title="栖居管理系统" Level="1" Absent="disallow">
+    <Feature Id="Complete" Title="栖居房屋管理系统" Level="1" Absent="disallow">
       <ComponentRef Id="Links"/>
       <ComponentRef Id="Console"/>
       <ComponentRef Id="Client"/>
@@ -99,12 +117,12 @@
     <!-- Microsoft's MsiConfigureServices documentation recommends sc.exe for recovery.
          Only configure the newly installed/repaired service. SCM repeats the last delay. -->
     <SetProperty Id="ConfigureRecovery" Before="ConfigureRecovery" Sequence="execute"
-                 Value="&quot;[System64Folder]sc.exe&quot; failure QijuHouseServer reset= 86400 actions= restart/5000/restart/15000/restart/60000"/>
+                 Value="&quot;[$(var.SystemFolder)]sc.exe&quot; failure QijuHouseServer reset= 86400 actions= restart/5000/restart/15000/restart/60000"/>
     <SetProperty Id="RecoverOnError" Before="RecoverOnError" Sequence="execute"
-                 Value="&quot;[System64Folder]sc.exe&quot; failureflag QijuHouseServer 1"/>
-    <CustomAction Id="ConfigureRecovery" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+                 Value="&quot;[$(var.SystemFolder)]sc.exe&quot; failureflag QijuHouseServer 1"/>
+    <CustomAction Id="ConfigureRecovery" BinaryKey="WixCA" DllEntry="$(var.QuietExec)"
                   Execute="deferred" Impersonate="no" Return="check"/>
-    <CustomAction Id="RecoverOnError" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+    <CustomAction Id="RecoverOnError" BinaryKey="WixCA" DllEntry="$(var.QuietExec)"
                   Execute="deferred" Impersonate="no" Return="check"/>
     <InstallExecuteSequence>
       <Custom Action="ConfigureRecovery" After="InstallServices">$Service=3</Custom>
@@ -117,7 +135,7 @@
     <WixVariable Id="WixUIDialogBmp" Value="$(var.Work)\dialog.bmp"/>
     <WixVariable Id="WixUIBannerBmp" Value="$(var.Work)\banner.bmp"/>
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR"/>
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="打开栖居管理服务端"/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="打开栖居房屋管理服务端"/>
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1"/>
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="点击“打开客户端”创建管理员，进入“软件授权”复制授权 ID 并联系服务商。其他电脑请使用服务端的“复制下载链接”。"/>
     <Property Id="WixShellExecTarget" Value="[#ConsoleExe]"/>

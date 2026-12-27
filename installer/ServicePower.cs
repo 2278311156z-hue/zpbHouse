@@ -32,7 +32,7 @@ namespace Qiju
             internal uint BatteryLifeTime, BatteryFullLifeTime;
         }
 
-        // REASON_CONTEXT 使用简单字符串分支，x64 下联合体所在结构占 32 字节。
+        // REASON_CONTEXT 使用简单字符串分支，指针从偏移 8 开始，按 x64 最大布局预留 32 字节，兼容 x86。
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Size = 32)]
         struct Reason
         {
@@ -123,7 +123,7 @@ namespace Qiju
 
         void Acquire()
         {
-            var reason = new Reason { Flags = 1, Text = "栖居管理服务端正在为局域网提供服务" };
+            var reason = new Reason { Flags = 1, Text = "栖居房屋管理服务端正在为局域网提供服务" };
             var handle = PowerCreateRequest(ref reason);
             if (handle.IsInvalid || !PowerSetRequest(handle, SystemRequired))
             {

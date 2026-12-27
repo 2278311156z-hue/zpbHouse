@@ -52,7 +52,7 @@ namespace Qiju
             this.inspect = inspect;
             rememberedId = ServerChoice.ValidId(previous) ? previous : "";
             switching = !direct && !String.IsNullOrWhiteSpace(saved);
-            Ui.Window(this, "栖居 · 房屋管理  |  连接设置", 526, 422);
+            Ui.Window(this, "栖居房屋管理系统  |  连接设置", 526, 422);
             DoubleBuffered = true;
             Ui.Brand(this, switching ? "切换房管服务器" : "连接房管服务器",
                 temporary ? "本次连接不会更改常用的服务器地址。" : "自动查找同一网段内的服务器，连接成功后记住选择。");

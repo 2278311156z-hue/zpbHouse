@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.NetworkInformation;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -19,9 +20,10 @@ namespace Qiju
         StreamWriter log;
         bool stopping, quitting;
 
-        partial void PrepareFolder(string path)
+        Task<bool> PrepareFolder(string path)
         {
             Directory.CreateDirectory(path);
+            return Task.FromResult(true);
         }
 
         const int StartupRowHeight = 34;
@@ -56,7 +58,7 @@ namespace Qiju
                 Restore();
                 if (worker == null)
                 {
-                    Close();
+                    ExitConsole();
                     return;
                 }
                 if (stopping || ConfirmStop())
@@ -74,12 +76,7 @@ namespace Qiju
             };
             FormClosing += delegate (object sender, FormClosingEventArgs e)
             {
-                if (worker != null && e.CloseReason == CloseReason.UserClosing)
-                {
-                    e.Cancel = true;
-                    ToTray(true);
-                }
-                else if (worker != null)
+                if (!e.Cancel && worker != null)
                     StopWorker();
             };
             FormClosed += delegate
@@ -250,7 +247,7 @@ namespace Qiju
                 timer.Stop();
                 if (quitting)
                 {
-                    Close();
+                    ExitConsole();
                     return;
                 }
                 manageClients.Enabled = copyClient.Enabled = copy.Enabled = enter.Enabled = false;

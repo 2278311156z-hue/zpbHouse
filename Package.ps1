@@ -3,13 +3,17 @@ param(
     [string]$PublicKey = (Join-Path $HOME '.zpb\issuer\main.pub.pem'),
     [switch]$CheckOnly,
     [switch]$InstallerBuild,
-    [switch]$GetInventory
+    [switch]$GetInventory,
+    [ValidateSet('x64','x86')]
+    [string]$Architecture = 'x64',
+    [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$Runtime = Join-Path $PSScriptRoot '.tools\runtime'
+$Architecture = $Architecture.ToLowerInvariant()
+$isX86 = $Architecture -eq 'x86'
 $Desktop = Join-Path $PSScriptRoot 'desktop\dist'
 $ServerJar = Join-Path $PSScriptRoot 'server\target\server.jar'
 $Release = Join-Path $PSScriptRoot 'release'
@@ -64,12 +68,12 @@ function Assert-HouseProductionJar([string]$Path) {
 # Distribute only known program files. Existing logs and customer data are never added to either ZIP.
 Assert-HouseProductionJar $ServerJar
 $client = [ordered]@{}
-foreach ($name in '栖居管理系统.exe','Microsoft.Web.WebView2.WinForms.dll','Microsoft.Web.WebView2.Core.dll',
+foreach ($name in '栖居房屋管理系统.exe','Microsoft.Web.WebView2.WinForms.dll','Microsoft.Web.WebView2.Core.dll',
         'WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt') {
     $client[$name] = Join-Path $Desktop "HouseClient\$name"
 }
 $server = [ordered]@{
-    '栖居管理服务端.exe' = (Join-Path $Desktop 'HouseServer\栖居管理服务端.exe')
+    '栖居房屋管理服务端.exe' = (Join-Path $Desktop 'HouseServer\栖居房屋管理服务端.exe')
     'app\server.jar' = $ServerJar
     'app\HouseClient.zip' = (Join-Path $Desktop 'HouseClient.zip')
     'address-data\xian.tsv' = $Seed
@@ -78,14 +82,21 @@ $server = [ordered]@{
     'address-data\pinyin-pro-LICENSE.txt' = (Join-Path $PSScriptRoot 'web\node_modules\pinyin-pro\LICENSE')
 }
 foreach ($name in $client.Keys) { $server["client\$name"] = $client[$name] }
-foreach ($item in Get-ChildItem -LiteralPath $Runtime -Recurse -File) {
-    $relative = $item.FullName.Substring($Runtime.Length + 1)
-    if ($relative -notmatch '^(release|(bin|conf|legal|lib)\\.+)$' -or $relative -match '\.(db|p12|pfx|jks|key|log|pem|sqlite)$') {
+if ($isX86) {
+    $Runtime = Join-Path $PSScriptRoot '.tools\runtime-x86'
+    $runtimeFiles = & "$PSScriptRoot\installer\Get-X86Runtime.ps1" -Destination $Runtime -Offline:$Offline
+} else {
+    $Runtime = Join-Path $PSScriptRoot '.tools\runtime'
+    $runtimeFiles = (Get-ChildItem -LiteralPath $Runtime -Recurse -File).FullName
+}
+foreach ($path in $runtimeFiles) {
+    $relative = $path.Substring($Runtime.Length + 1)
+    if ($relative -notmatch '^(release|LICENSE|readme\.txt|(bin|conf|legal|lib)\\.+)$' -or $relative -match '\.(db|p12|pfx|jks|key|log|pem|sqlite)$') {
         throw "Unexpected file in runtime: $relative"
     }
-    $server["runtime\$relative"] = $item.FullName
+    $server["runtime\$relative"] = $path
 }
-if (!$server['runtime\bin\java.exe'] -or !$server['runtime\lib\modules']) { throw 'Incomplete .tools/runtime.' }
+if (!$server['runtime\bin\java.exe'] -or !$server['runtime\lib\modules']) { throw "Incomplete runtime: $Runtime" }
 foreach ($entry in $server.GetEnumerator()) {
     if (!(Test-Path -LiteralPath $entry.Value -PathType Leaf)) { throw "Build artifacts missing: $($entry.Value)" }
 }
@@ -96,29 +107,33 @@ try {
         throw 'Incomplete signed client bundle.'
     }
     foreach ($name in $client.Keys) {
-        $wireName = if ($name -eq '栖居管理系统.exe') { 'HouseClient.exe' } else { $name }
+        $wireName = if ($name -eq '栖居房屋管理系统.exe') { 'HouseClient.exe' } else { $name }
         $stream = $bundle.GetEntry($wireName).Open()
         try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') } finally { $stream.Dispose() }
         if ($hash -ne (Get-FileHash -LiteralPath $client[$name]).Hash) { throw "Client bundle differs from desktop files: $name" }
     }
 } finally { $sha.Dispose(); $bundle.Dispose() }
-if ($GetInventory) { return $server }
+if ($GetInventory -and !$InstallerBuild) { return $server }
 if ($CheckOnly) { Write-Output 'Production package inputs are ready.'; return }
 
 # For MSI builds the ZIP is only an internal reference for the installer tests.
 $archiveDir = $Release
 if ($InstallerBuild) {
-    $archiveDir = Join-Path $PSScriptRoot '.tools\msi-build'
+    $work = if ($isX86) { 'msi-build-x86' } else { 'msi-build' }
+    $archiveDir = Join-Path $PSScriptRoot ".tools\$work"
     $null = New-Item -ItemType Directory -Path $archiveDir -Force
 }
-$running = @(Get-Process -Name '栖居管理系统','栖居管理服务端',HouseClient,HouseServer,java -ErrorAction SilentlyContinue | Where-Object {
+$processNames = '栖居房屋管理系统','栖居房屋管理服务端','栖居管理系统','栖居管理服务端','HouseClient','HouseServer','java'
+$running = @(Get-Process -Name $processNames -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -and $_.Path.StartsWith($Release + '\', [StringComparison]::OrdinalIgnoreCase)
 })
 if ($running.Count) { throw 'Exit the clients and stop the server in release before updating this installation.' }
 
 function Publish-HouseBundle([string]$Name, $Inventory) {
-    $folder = Join-Path $Release $Name
-    $archivePath = Join-Path $archiveDir "$Name-Windows-x64.zip"
+    # 客户端通用，两个服务端分别保留自己的运行时，压缩包内沿用 HouseServer 根目录。
+    $folderName = if ($isX86 -and $Name -eq 'HouseServer') { 'HouseServer-x86' } else { $Name }
+    $folder = Join-Path $Release $folderName
+    $archivePath = Join-Path $archiveDir "$Name-Windows-$Architecture.zip"
     foreach ($file in $Inventory.GetEnumerator()) {
         $destination = Join-Path $folder $file.Key
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force
@@ -138,8 +153,11 @@ function Publish-HouseBundle([string]$Name, $Inventory) {
             }
         } finally { $zip.Dispose() }
     } finally { $stream.Dispose() }
-    Get-FileHash -LiteralPath $archivePath -Algorithm SHA256 | Format-List Path,Hash
+    if (!$GetInventory) {
+        Get-FileHash -LiteralPath $archivePath -Algorithm SHA256 | Format-List Path,Hash
+    }
 }
 
 Publish-HouseBundle 'HouseClient' $client
 Publish-HouseBundle 'HouseServer' $server
+if ($GetInventory) { return $server }

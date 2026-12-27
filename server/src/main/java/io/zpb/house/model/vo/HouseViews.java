@@ -38,7 +38,13 @@ public final class HouseViews {
             List<Follow> follows) {}
 
     public record Page(
-            List<View> items, long total, Map<String, Long> counts, int page, String revision, String nextCode) {}
+            List<View> items,
+            long total,
+            Map<String, Long> counts,
+            int page,
+            String revision,
+            String nextCode,
+            long dueTasks) {}
 
     public record Options(
             List<String> districts, List<String> communities, List<String> orientations, List<String> decorations) {}

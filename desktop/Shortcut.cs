@@ -55,7 +55,7 @@ namespace Qiju
             if (!Directory.Exists(desktop) || !File.Exists(target))
                 return;
             string name = Path.GetFileNameWithoutExtension(target);
-            if (name != "栖居管理系统" && name != "栖居管理服务端")
+            if (name != "栖居房屋管理系统" && name != "栖居房屋管理服务端")
                 return;
             string file = name + ".lnk";
             string shortcut = Path.Combine(desktop, file);

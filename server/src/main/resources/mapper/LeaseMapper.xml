@@ -27,6 +27,21 @@
     WHERE l.house_id = #{houseId} AND <include refid="occupies"/>
   </select>
 
+  <sql id="receivedRent">
+    COALESCE((SELECT SUM(delta) FROM lease_payments
+              WHERE lease_id = l.id AND category = '租金' AND voided_by IS NULL), 0)
+  </sql>
+
+  <!-- 跨月预付和补交均抵扣原租约最早账单，故本列须查询整个租期的净收款。 -->
+  <select id="rentTerms" resultType="io.zpb.house.dao.entity.RentTerms">
+    SELECT l.start_date, COALESCE(l.checked_out, l.end_date), l.cycle, l.rent,
+           <include refid="receivedRent"/> AS received
+    FROM leases l
+    WHERE l.start_date &lt;= #{end}
+      AND COALESCE(l.checked_out, l.end_date) &gt;= #{start}
+      AND (l.checked_out IS NULL OR l.checked_out &gt;= l.start_date)
+  </select>
+
   <!-- 与 LeaseRow 的构造参数一一对应。空汇总和不存在的前后租约沿用接口中的 0。 -->
   <sql id="leaseProjection">
     SELECT l.id, l.version, l.house_id,
@@ -37,8 +52,7 @@
            json_extract(h.payload, '$.room') AS room,
            l.tenant, l.phone, l.start_date, l.end_date, l.rent, l.deposit, l.cycle, l.notes,
            u.name AS author, l.created_at, l.checked_out, a.name AS closer, l.closing_note,
-           COALESCE((SELECT SUM(delta) FROM lease_payments
-                     WHERE lease_id = l.id AND category = '租金' AND voided_by IS NULL), 0) AS received,
+           <include refid="io.zpb.house.dao.mapper.LeaseMapper.receivedRent"/> AS received,
            COALESCE((SELECT SUM(delta) FROM lease_payments
                      WHERE lease_id = l.id AND category = '押金' AND voided_by IS NULL), 0) AS held,
            COALESCE(src.previous_id, 0) AS previous_id,

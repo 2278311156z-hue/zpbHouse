@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
-import { X, UserRoundPlus, RefreshCw, Search, UserRoundCog } from '@lucide/vue'
+import { ref, computed, watch } from 'vue'
+import { X, UserRoundPlus, Search, UserRoundCog } from '@lucide/vue'
 import { session, toast, explain, loadSession } from '../../api'
 import { getUsers, saveUser } from '../../api/users'
 import type { User, UserDraft } from '../../types/account'
 import { passwordHint, passwordError, temporaryPassword } from '../../validation/password'
+import { usePageData } from '../../composables/usePageData'
 import Modal from '../../Modal.vue'
 
 const users = ref<User[]>([])
@@ -20,16 +21,14 @@ const filteredUsers = computed(() =>
 const editingSelf = computed(() => form.value?.id === session.user?.id)
 
 watch(query, () => list.value?.scrollTo(0, 0))
-onMounted(loadUsers)
-
-async function loadUsers() {
-  listError.value = ''
-  try {
-    users.value = await getUsers()
-  } catch (error) {
-    listError.value = explain(error)
-  }
-}
+const { load: loadUsers } = usePageData(
+  getUsers,
+  (value) => {
+    users.value = value
+  },
+  listError,
+  () => !!form.value || busy.value,
+)
 
 function editUser(user?: User) {
   formError.value = ''
@@ -71,7 +70,6 @@ async function save() {
   <div class="page-title between">
     <h1>用户管理</h1>
     <div class="row">
-      <button @click="loadUsers"><RefreshCw />刷新</button>
       <button class="primary" @click="editUser()"><UserRoundPlus />添加用户</button>
     </div>
   </div>

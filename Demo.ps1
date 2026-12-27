@@ -38,6 +38,6 @@ if (!(Test-Path .demo\initialized)) {
     New-Item .demo\initialized -ItemType File | Out-Null
 }
 if (!$NoClient) {
-    Start-Process -FilePath "$PSScriptRoot\desktop\dist\HouseClient\栖居管理系统.exe" -ArgumentList "$base/"
+    Start-Process -FilePath "$PSScriptRoot\desktop\dist\HouseClient\栖居房屋管理系统.exe" -ArgumentList "$base/"
 }
 Write-Host $base

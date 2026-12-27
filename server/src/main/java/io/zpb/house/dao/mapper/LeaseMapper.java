@@ -3,6 +3,7 @@ package io.zpb.house.dao.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import io.zpb.house.dao.entity.LeaseEntity;
 import io.zpb.house.dao.entity.LeaseRow;
+import io.zpb.house.dao.entity.RentTerms;
 import java.util.List;
 import org.apache.ibatis.annotations.Param;
 
@@ -14,6 +15,8 @@ public interface LeaseMapper extends BaseMapper<LeaseEntity> {
     String earliestStart(@Param("houseId") long houseId, @Param("day") String day);
 
     List<LeaseRow> forHouse(@Param("houseId") long houseId);
+
+    List<RentTerms> rentTerms(@Param("start") String first, @Param("end") String last);
 
     LeaseRow detail(@Param("id") long id);
 

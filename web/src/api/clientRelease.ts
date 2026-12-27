@@ -22,7 +22,7 @@ function isDevice(value: Device) {
 export async function clientSnapshot() {
   const data = await api<Snapshot>('client-release/devices')
   if (!isPolicy(data) || !Array.isArray(data.devices) || !data.devices.every(isDevice)) {
-    throw new Error('客户端列表异常，请刷新后重试')
+    throw new Error('客户端列表异常，请稍后重试')
   }
   const plan = data.pilot
   if (
@@ -33,7 +33,7 @@ export async function clientSnapshot() {
       !plan.targets.length ||
       !plan.targets.every((id) => typeof id === 'string'))
   ) {
-    throw new Error('试点信息异常，请刷新后重试')
+    throw new Error('试点信息异常，请稍后重试')
   }
   data.devices.sort(
     (a, b) =>
@@ -54,7 +54,7 @@ export async function publishClient(file: File, force: boolean, targets?: string
     data.append('targets', targets.join(','))
   }
   const build = await api<number>(targets ? 'client-release/pilot' : 'client-release', 'POST', data)
-  if (!Number.isSafeInteger(build) || build <= 0) throw new Error('请刷新确认客户端版本')
+  if (!Number.isSafeInteger(build) || build <= 0) throw new Error('请重新打开版本管理确认客户端版本')
   return build
 }
 
@@ -65,6 +65,6 @@ export async function changeRelease(change: ReleaseChange) {
         force: change.force,
       })
     : await api<Policy>('client-release/mode', 'POST', change)
-  if (!isPolicy(policy)) throw new Error('请刷新确认更新方式')
+  if (!isPolicy(policy)) throw new Error('请重新打开版本管理确认更新方式')
   return policy
 }

@@ -10,7 +10,6 @@ import io.zpb.house.dao.MirrorFiles.Binding;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.LoggerFactory;
@@ -87,7 +86,7 @@ public final class BackupMirror {
         }
     }
 
-    private State sync(boolean verify) throws IOException, SQLException {
+    private State sync(boolean verify) throws IOException {
         Binding saved = store.binding();
         long last = saved == null ? 0 : saved.lastSuccess();
         state = new State("checking", "", last, "正在检测独立硬盘", List.of());
@@ -100,7 +99,7 @@ public final class BackupMirror {
             String reason = !bound ? "未检测到独立硬盘，仅保留本机备份" : "备份盘未连接，接回原盘后自动补备份";
             return new State("missing", "", last, reason, List.of());
         }
-        var items = local.list();
+        var items = local.managed();
         if (items.isEmpty()) {
             return new State("ready", "", last, "已检测到独立硬盘，等待本机备份", List.of());
         }
@@ -122,7 +121,7 @@ public final class BackupMirror {
     }
 
     private State transfer(Volume volume, Path folder, Binding binding, List<Item> items, boolean verify)
-            throws IOException, SQLException {
+            throws IOException {
         var ids = new ArrayList<String>();
         String path = folder.toString();
         var missing = new ArrayList<Item>();
@@ -134,13 +133,13 @@ public final class BackupMirror {
             boolean present;
             try {
                 present = store.present(folder, item, verify || !known);
-            } catch (IOException | SQLException failure) {
+            } catch (IOException failure) {
                 binding = store.invalidate(binding, item.id());
                 damaged = true;
                 continue;
             }
             if (present) {
-                if (!known) binding = store.remember(binding, item.id());
+                if (!known) binding = store.remember(binding, item.id(), null);
                 ids.add(item.id());
             } else {
                 missing.add(item);
@@ -154,9 +153,9 @@ public final class BackupMirror {
                     > Math.min(volume.freeBytes(), Files.getFileStore(folder).getUsableSpace())) {
                 return new State("error", path, binding.lastSuccess(), "备份盘空间不足，释放空间后会自动重试。", List.copyOf(ids));
             }
-            store.copy(folder, item);
+            String hash = store.copy(folder, item);
             requireCurrent(volume);
-            binding = store.remember(binding, item.id());
+            binding = store.remember(binding, item.id(), hash);
             ids.add(item.id());
         }
         if (damaged) {

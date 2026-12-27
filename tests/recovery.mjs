@@ -13,9 +13,10 @@ const work=mkdtempSync('.tools/recovery-')
 const log=openSync(work+'/log.txt','a')
 const port = await randomPort()
 const origin='http://127.0.0.1:'+port
+const java=process.argv.includes('--x86')?'release/HouseServer-x86/runtime/bin/java.exe':'.tools/runtime/bin/java.exe'
 let proc,exited
 async function start(){
-  proc=spawn('.tools/runtime/bin/java.exe',['-Dhouse.stdio=true','-Dserver.port='+port,
+  proc=spawn(java,['-Dhouse.stdio=true','-Dserver.port='+port,
     '-Dhouse.dir='+work,'-jar','.demo/demo.jar'],{windowsHide:true,stdio:['pipe',log,log]})
   exited=once(proc,'exit')
   for(let i=0;i<100&&!proc.exitCode;i++){
@@ -39,7 +40,7 @@ async function call(client,path,data,status=200,method=data?'POST':'GET'){
   if(method!=='GET')headers['X-CSRF-TOKEN']=(await (await client.get('session')).json()).csrf
   const r=await client.fetch(path,{method,headers,...(data?.multipart?data:{data})})
   if(r.status()!==status)throw new Error(path+' '+r.status()+' '+(await r.text()).slice(0,180))
-  if(r.headers()['content-type']?.includes('image'))return r.body()
+  if(/image\/|application\/zip/.test(r.headers()['content-type']||''))return r.body()
   return (await r.text())?r.json():null
 }
 const get=(...args)=>call(admin,...args)
@@ -66,8 +67,10 @@ try{
   await get('houses/1/photos',{multipart:{category:'室内图',file:{
     name:file,mimeType:'image/jpeg',buffer:readFileSync('demo/photos/'+file)}}})
   const original=await get('photos/1')
-  await get('houses/1/follows',{method:'微信',subject:'房东沟通',content:'资料已核对'})
   const today=(await get('leases')).today
+  await get('houses/1/follows',{method:'微信',subject:'房东沟通',content:'资料已核对',nextDate:today})
+  const follow=(await get('houses/tasks')).items[0]
+  assert.equal(follow.nextDate,today)
   const date=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10)
   const form={houseId:1,houseVersion:house.version,tenant:'演示租户',phone:'18000000006',start:date(-7),
     end:date(20),rent:2600,deposit:2600,cycle:1,notes:'整租'}
@@ -93,20 +96,30 @@ try{
   assert.ok((await settled()).items.some(x=>x.kind==='auto'))
   await get('backups',{})
   const saved=(await settled()).items.find(x=>x.kind==='manual')
-  assert.ok(saved)
+  assert.ok(saved?.archive)
+  const archive=await get('backups/'+saved.id+'/download.zip')
+  const localZips=()=>readdirSync(work+'/backups').filter(name=>name.endsWith('.zip')).sort()
+  assert.deepEqual(archive,readFileSync(work+'/backups/'+saved.id+'.zip'))
+  await get('follows/'+follow.id+'/done',{})
   await get('leases/1/payments/1/void',reason)
   assert.equal((await get('leases/1')).lease.received,0)
   await get('photos/1',null,200,'DELETE')
   await get('photos/1',undefined,404)
-  const prepare=async()=>{
-    await get('backups/'+saved.id+'/restore',{})
-    assert.equal((await settled()).pending,saved.id)
+  const prepare=async(snapshotId)=>{
+    await get('backups/'+snapshotId+'/restore',{})
+    assert.equal((await settled()).pending,snapshotId)
   }
-  await prepare()
+  await prepare(saved.id)
   await get('houses/1/follows',{method:'微信',subject:'房东沟通',content:'等待恢复期间禁止写入'},409)
   await get('backups/pending',null,200,'DELETE')
   assert.ok(!(await settled()).pending)
-  await prepare()
+  const imported=await get('backups/import',archive)
+  assert.deepEqual(localZips(),[saved.id+'.zip',imported.importedId+'.zip'].sort())
+  assert.notEqual(imported.importedId,saved.id)
+  assert.ok(imported.items.some(item=>item.id===imported.importedId && item.kind==='import'))
+  assert.equal((await get('leases/1')).lease.received,0)
+  assert.equal((await get('houses/tasks')).counts.pending,0)
+  await prepare(imported.importedId)
   await stop()
   // Simulate damaged photo bytes only in this disposable test directory, after a verified backup.
   for(const file of readdirSync(work+'/photos'))writeFileSync(work+'/photos/'+file,'damage')
@@ -117,6 +130,7 @@ try{
   await login()
   const current=await get('houses/1')
   assert.equal(current.follows[0].content,'资料已核对')
+  assert.equal((await get('houses/tasks')).items[0].id,follow.id)
   assert.equal(current.status,'在租')
   assert.equal(current.unit,'1')
   assert.equal(current.address,'示例路88号')
@@ -124,9 +138,12 @@ try{
   assert.deepEqual(await get('photos/1'),original)
   assert.equal((await get('leases/1')).lease.received,12345)
   assert.equal((await get('leases/1')).lease.held,260000)
-  assert.ok((await settled()).items.some(x=>x.kind==='safety'))
+  const final=(await settled()).items
+  assert.equal(localZips().length,2)
+  assert.ok(final.some(x=>x.kind==='safety' && x.archive))
+  assert.ok(final.some(x=>x.id===imported.importedId))
   assert.ok(!(await settled()).pending)
-  console.log('PASS isolated restart, full database + photo recovery, permissions, no double posting, safety copy, licence & instance retained')
+  console.log('PASS ZIP export, import, isolated restart, tasks, full database + photo recovery, permissions, no double posting, safety copy, licence & instance retained')
 }finally{
   await admin.dispose()
   await staff.dispose()

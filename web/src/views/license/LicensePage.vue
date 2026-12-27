@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { ShieldCheck, Copy, RefreshCw } from '@lucide/vue'
+import { ref, computed } from 'vue'
+import { ShieldCheck, Copy } from '@lucide/vue'
 import { session, toast, explain } from '../../api'
 import { dateText } from '../../utils/format'
 import { activateLicense, getLicense } from '../../api/license'
 import type { LicenseInfo } from '../../types/account'
+import { usePageData } from '../../composables/usePageData'
 import Connection from '../../Connection.vue'
 import ClientTools from '../../ClientTools.vue'
 
@@ -31,7 +32,14 @@ const licenseDescription = computed(() => {
   return license.reason || '请联系服务商获取授权码'
 })
 
-onMounted(loadLicense)
+usePageData(
+  getLicense,
+  (value) => {
+    info.value = value
+  },
+  errorMessage,
+  () => busy.value || !!code.value,
+)
 
 async function copyLicenseId() {
   if (!info.value?.licenseId) return
@@ -41,15 +49,6 @@ async function copyLicenseId() {
     toast('已复制授权 ID')
   } catch {
     toast('已选中授权 ID，请按 Ctrl+C 复制')
-  }
-}
-
-async function loadLicense() {
-  errorMessage.value = ''
-  try {
-    info.value = await getLicense()
-  } catch (error) {
-    errorMessage.value = explain(error)
   }
 }
 
@@ -72,10 +71,7 @@ async function activate() {
 <template>
   <div class="page-title between">
     <h1>软件授权</h1>
-    <div class="row">
-      <Connection v-if="!info && errorMessage" :connected="connected" />
-      <button @click="loadLicense"><RefreshCw />刷新</button>
-    </div>
+    <Connection v-if="!info && errorMessage" :connected="connected" />
   </div>
   <p v-if="errorMessage" role="alert" class="error">{{ errorMessage }}</p>
   <section class="card license" v-if="info">

@@ -9,13 +9,15 @@ import {resolve} from 'node:path'
 import { randomPort } from './test-port.mjs'
 process.chdir(resolve(import.meta.dirname,'..'))
 const prod=process.argv.includes('--production')
+const architecture=process.argv.includes('--x86')?'x86':'x64'
+const productionRoot=architecture==='x86'?'release/HouseServer-x86':'release/HouseServer'
 const work=mkdtempSync('.tools/qa-')
 const port = await randomPort()
 const origin='http://127.0.0.1:'+port
 const log=openSync(work+'/log.txt','a')
-const jar=!prod?'.demo/demo.jar':process.argv.includes('--staged')?'server/target/server.jar':'release/HouseServer/app/server.jar'
-const bundle=process.argv.includes('--staged')?'desktop/dist/HouseClient.zip':'release/HouseServer/app/HouseClient.zip'
-const proc=spawn(prod?'release/HouseServer/runtime/bin/java.exe':'.tools/runtime/bin/java.exe',
+const jar=!prod?'.demo/demo.jar':process.argv.includes('--staged')?'server/target/server.jar':productionRoot+'/app/server.jar'
+const bundle=process.argv.includes('--staged')?'desktop/dist/HouseClient.zip':productionRoot+'/app/HouseClient.zip'
+const proc=spawn(prod?productionRoot+'/runtime/bin/java.exe':'.tools/runtime/bin/java.exe',
   ['-Dhouse.stdio=true','-Dserver.port='+port,'-Dhouse.dir='+work,...(prod?['-Dhouse.client.bundle='+bundle]:[]),'-jar',jar],{windowsHide:true,stdio:['pipe',log,log]})
 const exited=once(proc,'exit')
 let browser,p
@@ -74,7 +76,9 @@ async function exercise(){
   if(prod){
     assert.equal(ready.product,'qiju-house')
     assert.ok(ready.clientBuild>0)
-    assert.ok((await (await fetch(origin+'/client')).text()).includes(String(ready.clientBuild)))
+    const clientPage=await (await fetch(origin+'/client')).text()
+    assert.ok(clientPage.includes(String(ready.clientBuild)))
+    assert.ok(clientPage.includes('栖居房屋管理系统.exe') && clientPage.includes('Windows 32 / 64 位'))
     assert.ok(readFileSync(bundle).equals(Buffer.from(await (await fetch(origin+'/client/HouseClient.zip')).arrayBuffer())))
     await p.getByRole('link',{name:'下载客户端'}).waitFor()
     assert.match(ready.instanceId,/^[a-f0-9]{32}$/)
@@ -113,7 +117,7 @@ async function exercise(){
       console.log('LAN IP verified from this host')
     }
     if(process.argv.includes('--remember')){
-      execFileSync('powershell.exe',['-NoProfile','-File','desktop/tests/Test-ClientBridge.ps1'],{
+      execFileSync('powershell.exe',['-NoProfile','-File','desktop/tests/Test-ClientBridge.ps1','-Architecture',architecture],{
         stdio:'inherit',windowsHide:true,env:{...process.env,QIJU_DISPOSABLE_QA_PORT:String(port)}
       })
     }
@@ -124,11 +128,13 @@ async function exercise(){
   await text('还没有房源')
   assert.deepEqual(await p.locator('nav button').allInnerTexts(),['房源管理','租约与收租','地址管理','用户管理','软件授权'])
   assert.equal(await p.locator('.houses th').filter({hasText:'房源编号'}).count(),0)
-  assert.equal(await p.getByText('跟进待办').count(),0)
+  await p.getByRole('button',{name:'跟进待办'}).waitFor()
   assert.equal(await p.getByTitle('卡片视图').count(),0)
   assert.equal(await network.count(),0)
   await nav('软件授权')
   await text('服务器授权 ID')
+  assert.equal(await p.title(),'栖居房屋管理系统')
+  assert.equal(await p.getByRole('button',{name:/刷新/}).count(),0)
   await readOnlyStatus()
   await nav('房源管理')
   await click('新增房源')
@@ -216,7 +222,8 @@ async function exercise(){
   await p.locator('.viewer').waitFor({state:'detached'})
   await p.getByRole('button',{name:/^跟进日志/}).click()
   await p.getByLabel('跟进内容').fill('已和房东确认钥匙位置')
-  assert.equal(await p.locator('.follow-form input[type=date]').count(),0)
+  assert.equal(await p.getByLabel('下次跟进日期').inputValue(),'')
+  assert.ok(await p.getByLabel('待办负责人').isDisabled())
   assert.equal(await p.locator('.dialog-title .id-tag').innerText(),'FY000001')
   await click('保存跟进')
   await text('已和房东确认钥匙位置')
@@ -287,6 +294,7 @@ async function exercise(){
   await text('孙房东')
   await text('押一付一')
   await nav('用户管理')
+  assert.equal(await p.getByRole('button',{name:/刷新/}).count(),0)
   await click('添加用户')
   await input('输入真实姓名','验收员工')
   await input('11 位手机号，作为登录账号','18000000005')
@@ -355,9 +363,11 @@ async function exercise(){
   assert.match(await changes.nth(1).innerText(),/押二付六[\s\S]*押一付一/)
   assert.ok((await changes.filter({hasText:'添加跟进'}).count())===1)
   await click('关闭')
+  await checkFollowTasks()
   await checkHouseMerge(admin)
   await checkLeaseDiscard()
   await nav('地址管理')
+  assert.equal(await p.getByRole('button',{name:/刷新/}).count(),0)
   await text('桐花苑')
   assert.equal(await p.getByRole('button',{name:'编辑',exact:true}).count(),0)
   assert.equal(await p.getByRole('button',{name:'新增小区',exact:true}).count(),1)
@@ -400,6 +410,39 @@ async function exercise(){
   assert.deepEqual(errors,[])
   console.log('Admin and staff workflow PASS')
 }
+async function checkFollowTasks() {
+  await click('写跟进')
+  const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10)
+  await p.getByLabel('跟进内容').fill('请确认约定的看房时间')
+  await p.getByLabel('下次跟进日期').fill(today)
+  assert.ok(await p.getByLabel('待办负责人').isEnabled())
+  await click('保存跟进')
+  await text('已保存跟进并创建待办')
+  await click('关闭')
+  await p.locator('.due-count').filter({hasText:'1'}).waitFor()
+  await click('跟进待办')
+  const taskList=p.getByRole('dialog',{name:'跟进待办'})
+  const task=taskList.locator('tbody tr').filter({hasText:'请确认约定的看房时间'})
+  await task.waitFor()
+  assert.match(await task.innerText(),/验收员工/)
+  await taskList.getByRole('button',{name:/^今天/}).click()
+  await task.waitFor()
+  await p.screenshot({path:work+'/follow-tasks.png'})
+  await click('查看跟进')
+  const schedule=p.locator('dialog[aria-label=编辑房源] .timeline').filter({hasText:'请确认约定的看房时间'})
+  await schedule.getByText('待跟进').waitFor()
+  assert.ok((await schedule.innerText()).includes(today+' · 验收员工'))
+  await click('关闭')
+  await click('标记完成')
+  await taskList.getByText('当前没有待办').waitFor()
+  await taskList.getByRole('button',{name:/^已完成/}).click()
+  await task.waitFor()
+  assert.equal(await task.getByRole('button',{name:'标记完成'}).count(),0)
+  await click('关闭待办')
+  await p.locator('.due-count').waitFor({state:'detached'})
+  console.log('Follow-up scheduling, details, badge and completion PASS')
+}
+
 async function checkHouseMerge(admin) {
   const url = origin + '/api/houses/1'
   const csrf = (await (await admin.request.get(origin + '/api/session')).json()).csrf
@@ -653,7 +696,30 @@ book.save(path+'upload.xlsx')`,work])
   await click('备份与恢复')
   await click('立即备份')
   await text('手动')
-  await p.locator('dialog tr').filter({hasText:'手动'}).locator('button').click()
+  assert.equal(await p.getByRole('button',{name:/刷新/}).count(),0)
+  await p.getByText('本机和异盘各保留最近 2 份',{exact:false}).waitFor()
+  const manual = p.locator('dialog tbody tr').filter({hasText:'手动'}).first()
+  const [zipDownload] = await Promise.all([
+    p.waitForEvent('download'),
+    manual.getByRole('button',{name:'导出 ZIP'}).click(),
+  ])
+  const zipPath = work + '/backup.zip'
+  assert.match(zipDownload.suggestedFilename(), /-manual-[a-f0-9]+\.zip$/i)
+  await zipDownload.saveAs(zipPath)
+  await p.getByRole('button', { name: '导入备份' }).click({trial:true})
+  const importInput = p.locator('.backups input[type=file]')
+  await importInput.setInputFiles({name:'损坏.zip', mimeType:'application/zip', buffer:Buffer.from('无效备份')})
+  await p.locator('.backups [role=alert]').filter({hasText:'导入失败'}).waitFor()
+  await importInput.setInputFiles(zipPath)
+  await p.locator('.backups [role=status]').filter({hasText:'当前数据未改变'}).waitFor()
+  const imported = p.locator('.backups tbody tr').filter({hasText:'导入'})
+  assert.equal(await imported.count(),1)
+  const state = await (await p.request.get(origin+'/api/backups')).json()
+  assert.equal(state.pending,'')
+  assert.ok(state.items.some(item=>item.kind==='import'&&item.id===state.importedId))
+  assert.equal(state.items.length,2)
+  assert.ok(state.items.every(item=>item.archive))
+  await click('恢复这份备份')
   await click('确认恢复')
   await click('撤销恢复')
   await text('已撤销恢复，继续使用当前数据。')
@@ -712,7 +778,7 @@ async function checkBackupMirror() {
     assert.equal(checks, 1)
     assert.equal(await detect.isEnabled(), true)
     legacy = true
-    await dialog.getByRole('button', { name: '刷新' }).click()
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')))
     await detect.waitFor({ state: 'detached' })
     assert.equal(await backup.isEnabled(), true)
     await p.keyboard.press('Escape')

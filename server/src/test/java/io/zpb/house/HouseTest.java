@@ -287,6 +287,66 @@ final class HouseTest {
     }
 
     @Test
+    void followTasksIncludeEarlierNotesAndTrackAssigneesDatesAndArchives() throws Exception {
+        var pages = new HousePageController(TestServices.pages(store));
+        var day = io.zpb.house.service.LeaseService.today();
+        store.save(null, form);
+        store.addFollow(1, new FollowInput("电话", "回访", "明天", day.plusDays(1).toString(), null));
+        store.addFollow(1, new FollowInput("电话", "回访", "今天", day.toString(), null));
+        store.addFollow(1, new FollowInput("电话", "回访", "逾期", day.minusDays(1).toString(), null));
+        store.addFollow(1, new FollowInput("上门", "看房", "其他人", day.toString(), 3L));
+        store.addFollow(1, new FollowInput("上门", "沟通", "仅记录", "", null));
+        assertEquals(2, pages.page(Map.of("q", "其他小区")).dueTasks());
+        assertEquals(1, pages.tasks("today", true, 1).items().size());
+        assertEquals("明天", pages.tasks("upcoming", true, 1).items().getFirst().content());
+        var overdue = pages.tasks("overdue", true, 1);
+        assertEquals("逾期", overdue.items().getFirst().content());
+        assertEquals(3L, overdue.counts().get("pending"));
+        assertEquals(0L, overdue.counts().get("done"));
+        assertEquals(4L, pages.tasks("pending", false, 1).counts().get("pending"));
+        var mvc = MockMvcBuilders.standaloneSetup(pages)
+                .setControllerAdvice(new ApiErrors())
+                .build();
+        mvc.perform(get("/api/houses/tasks").requestAttr(Actor.class.getName(), Actor.current()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].assigneeName").value("U2"))
+                .andExpect(jsonPath("$.items[0].room").value("801室"))
+                .andExpect(jsonPath("$.items[0].content").value("逾期"))
+                .andExpect(jsonPath("$.items[0].owners").doesNotExist())
+                .andExpect(jsonPath("$.items[0].payload").doesNotExist());
+        as(2);
+        store.finishFollow(3);
+        assertEquals(1, pages.page(Map.of()).dueTasks());
+        assertEquals("逾期", pages.tasks("done", true, 1).items().getFirst().content());
+        as(3);
+        assertEquals("其他人", pages.tasks("pending", true, 1).items().getFirst().content());
+        as(1);
+        store.toggleDeleted(1, false);
+        assertEquals(0L, pages.tasks("pending", false, 1).counts().get("pending"));
+        assertTrue(pages.tasks("done", false, 1).items().isEmpty());
+        store.toggleDeleted(1, true);
+        assertEquals(3L, pages.tasks("pending", false, 1).counts().get("pending"));
+        assertThrows(ApiError.class, () -> pages.tasks("unknown", true, 1));
+    }
+
+    @Test
+    void followTasksPaginateByDateThenIdAndClampAfterCompletion() throws Exception {
+        var pages = new HousePageController(TestServices.pages(store));
+        store.save(null, form);
+        var task = new FollowInput(
+                "电话", "回访", "预约看房", io.zpb.house.service.LeaseService.today().toString(), null);
+        for (int index = 0; index < 21; index++) {
+            store.addFollow(1, task);
+        }
+        var last = pages.tasks("pending", true, 10);
+        assertEquals(2, last.page());
+        assertEquals(1, last.items().size());
+        assertEquals(21, last.items().getFirst().id());
+        store.finishFollow(21);
+        assertEquals(1, pages.tasks("pending", true, 2).page());
+    }
+
+    @Test
     void followsAreAppendOnlyAndTransferDoesNotChangeAuthorOrCreator() throws Exception {
         store.save(null, form);
         var next = new FollowInput("电话", "回访", "次日确认", "2028-02-29", 2L);
@@ -423,6 +483,7 @@ final class HouseTest {
                 .setControllerAdvice(new ApiErrors())
                 .build();
         mvc.perform(get("/api/houses/page")
+                        .requestAttr(Actor.class.getName(), Actor.current())
                         .param("q", "青禾苑")
                         .param("size", "1")
                         .param("sort", "follow")
@@ -430,6 +491,7 @@ final class HouseTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(2))
                 .andExpect(jsonPath("$.nextCode").value("FY000003"))
+                .andExpect(jsonPath("$.dueTasks").value(0))
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].id").value(2))
                 .andExpect(jsonPath("$.items[0].follows.length()").value(1))

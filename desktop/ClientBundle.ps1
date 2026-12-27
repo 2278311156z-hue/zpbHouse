@@ -37,7 +37,7 @@ function New-HouseClientBundle {
     $hash = [Security.Cryptography.SHA256]::Create()
     try {
         foreach ($name in $files) {
-            $actual = if ($name -eq 'HouseClient.exe') { '栖居管理系统.exe' } else { $name }
+            $actual = if ($name -eq 'HouseClient.exe') { '栖居房屋管理系统.exe' } else { $name }
             $bytes = [IO.File]::ReadAllBytes((Join-Path $ClientDir $actual))
             $digest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','')
             $manifest += "$name $digest`n"

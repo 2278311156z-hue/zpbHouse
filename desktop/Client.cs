@@ -55,7 +55,7 @@ namespace Qiju
             }
             catch (Exception)
             {
-                MessageBox.Show("更新文件不可用，将使用原客户端。", "栖居 · 房屋管理");
+                MessageBox.Show("更新文件不可用，将使用原客户端。", "栖居房屋管理系统");
                 return false;
             }
         }
@@ -144,7 +144,7 @@ namespace Qiju
         internal static void Fallback(Uri server, Exception exception)
         {
             if (MessageBox.Show("未能初始化桌面视图，请检查 Microsoft Edge WebView2 运行时。\n"
-                + exception.Message + "\n\n现在使用默认浏览器打开房管服务吗？", "栖居 · 房屋管理",
+                + exception.Message + "\n\n现在使用默认浏览器打开房管服务吗？", "栖居房屋管理系统",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
                 return;
             try

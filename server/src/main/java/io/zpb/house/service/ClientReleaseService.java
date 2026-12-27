@@ -154,7 +154,7 @@ public final class ClientReleaseService {
         requireLocalAdmin(remoteAddress);
         var trial = pilot;
         if (trial == null || action == null || !trial.plan().revision().equals(action.revision())) {
-            throw new ApiError(409, "试点已变化，请刷新后重新确认");
+            throw new ApiError(409, "试点已变化，请重新打开版本管理确认");
         }
         return trial;
     }
@@ -193,7 +193,7 @@ public final class ClientReleaseService {
         requireLocalAdmin(remoteAddress);
         if (change == null || change.build == null || change.force == null) throw new ApiError(400, "请选择版本和更新方式");
         var active = current;
-        if (active == null || active.data.build() != change.build) throw new ApiError(409, "客户端版本已变化，请刷新后重试");
+        if (active == null || active.data.build() != change.build) throw new ApiError(409, "客户端版本已变化，请重新打开版本管理");
         if (active.force == change.force) return policy();
         if (active.bundled) {
             // 安装目录可能只读。切换内置包的策略时将原包复制到数据目录。

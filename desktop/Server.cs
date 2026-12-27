@@ -18,6 +18,9 @@ namespace Qiju
         // Reuse the launcher's anonymous session so probes do not create thousands of sessions.
         readonly System.Net.CookieContainer probeCookies = new System.Net.CookieContainer();
         bool probing, retrying;
+        bool exiting;
+        bool explainedTray;
+        bool openingFolder;
         DateTime started;
 
         [STAThread]
@@ -53,9 +56,9 @@ namespace Qiju
         {
             const int footerTop = 352 + StartupRowHeight;
             const int buttonTop = footerTop + 40;
-            Ui.Window(this, "栖居管理服务端", 584, buttonTop + 66);
+            Ui.Window(this, "栖居房屋管理服务端", 584, buttonTop + 66);
             DoubleBuffered = true;
-            Ui.Brand(this, "栖居管理服务端", "统一管理局域网内的房源、图片与账号");
+            Ui.Brand(this, "栖居房屋管理服务端", "统一管理局域网内的房源、图片与账号");
             status = Ui.Text(this, "正在启动", 27, 118, 270, 30, 18, true, Ui.Blue);
             hint = Ui.Text(this, "正在准备数据库和授权组件…", 27, 149, 530, 27, 13, false, Ui.Muted);
             license = Ui.Text(this, "", 320, 118, 236, 30, 13, false, Ui.Muted);
@@ -66,12 +69,8 @@ namespace Qiju
             copy = Ui.Action(this, "复制地址", 451, 203, 104, 34, false, Copy);
             Ui.Text(this, "本机地址", 27, 246, 88, 38, 14, false, Ui.Muted);
             localAddress = Ui.Text(this, "等待服务启动", 117, 246, 322, 38, 15, false, Ui.Ink);
-            Ui.Action(this, "数据目录", 451, 247, 104, 34, false, delegate
-            {
-                OpenFolder(data);
-            });
             Ui.Text(this, "员工客户端", 27, 290, 88, 38, 14, false, Ui.Muted);
-            copyClient = Ui.Action(this, "复制下载链接", 117, 291, 138, 34, true, delegate
+            copyClient = Ui.Action(this, "复制下载链接", 117, 291, 207, 34, true, delegate
             {
                 try
                 {
@@ -80,20 +79,16 @@ namespace Qiju
                 }
                 catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
             });
-            manageClients = Ui.Action(this, "客户端版本管理", 268, 291, 166, 34, false, OpenClient);
+            manageClients = Ui.Action(this, "客户端版本管理", 337, 291, 218, 34, false, OpenClient);
             manageClients.Enabled = copyClient.Enabled = false;
-            Ui.Action(this, "备份目录", 451, 291, 104, 34, false, delegate
+            Ui.Action(this, "备份目录", 451, 247, 104, 34, false, delegate
             {
                 OpenFolder(Path.Combine(data, "backups"));
             });
             Separator(342);
             ConfigureStartup();
-            Ui.Text(this, "关闭此窗口后服务继续运行。HTTP 仅限可信局域网使用。", 27, footerTop, 529, 28, 13, false, Ui.Muted);
+            Ui.Text(this, "关闭窗口会收起到托盘，服务继续运行。仅限可信局域网使用。", 27, footerTop, 529, 28, 13, false, Ui.Muted);
             toggle = Ui.Action(this, "停止服务", 28, buttonTop, 141, 42, false, Toggle);
-            Ui.Action(this, "收起到托盘", 264, buttonTop, 127, 42, false, delegate
-            {
-                ToTray(false);
-            });
             enter = Ui.Action(this, "打开客户端", 401, buttonTop, 154, 42, true, OpenClient);
             manageClients.Enabled = copyClient.Enabled = copy.Enabled = enter.Enabled = false;
 
@@ -102,8 +97,9 @@ namespace Qiju
             {
                 Restore();
             });
+            FormClosing += HandleClose;
             WireEvents(menu, quiet);
-            tray = new NotifyIcon { Icon = Icon, Text = "栖居管理服务端", ContextMenuStrip = menu, Visible = true };
+            tray = new NotifyIcon { Icon = Icon, Text = "栖居房屋管理服务端", ContextMenuStrip = menu, Visible = true };
             tray.DoubleClick += delegate
             {
                 Restore();
@@ -121,11 +117,29 @@ namespace Qiju
         {
             Ui.At(this, new Panel { BackColor = Ui.Line }, 28, top, 528, 1);
         }
+
+        void HandleClose(object sender, FormClosingEventArgs args)
+        {
+            if (exiting || args.CloseReason != CloseReason.UserClosing)
+                return;
+            args.Cancel = true;
+            ToTray(Visible && !explainedTray);
+        }
+
+        void ExitConsole()
+        {
+            exiting = true;
+            Close();
+        }
+
         void ToTray(bool explain)
         {
             Hide();
             if (explain)
-                tray.ShowBalloonTip(2400, Text, "双击托盘图标恢复窗口，右键可停止服务并退出。", ToolTipIcon.Info);
+            {
+                explainedTray = true;
+                tray.ShowBalloonTip(2400, Text, "双击托盘图标恢复窗口，右键可退出控制台。", ToolTipIcon.Info);
+            }
         }
 
         void Restore()
@@ -136,16 +150,34 @@ namespace Qiju
         }
 
         partial void ConfigureStartup();
-        partial void PrepareFolder(string path);
 
-        void OpenFolder(string path)
+        async void OpenFolder(string path)
         {
+            if (openingFolder)
+                return;
+            openingFolder = true;
             try
             {
-                PrepareFolder(path);
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                if (!await PrepareFolder(path) || IsDisposed)
+                    return;
+                Process window = Process.Start(new ProcessStartInfo(
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                    "\"" + path + "\"")
+                {
+                    UseShellExecute = true
+                });
+                if (window != null)
+                    window.Dispose();
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show(this, "无法打开目录 " + path + "\n" + ex.Message, Text);
+            }
+            finally
+            {
+                openingFolder = false;
+            }
         }
 
         void Copy(object sender, EventArgs args)
@@ -162,7 +194,7 @@ namespace Qiju
         {
             try
             {
-                var app = Path.Combine(root, "client", "栖居管理系统.exe");
+                var app = Path.Combine(root, "client", "栖居房屋管理系统.exe");
                 if (File.Exists(app))
                     Process.Start(app, Endpoint.Local + (sender == manageClients ? " --clients" : ""));
                 else

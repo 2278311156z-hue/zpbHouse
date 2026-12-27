@@ -7,6 +7,7 @@ import io.zpb.house.dao.mapper.HouseMapper;
 import io.zpb.house.dao.mapper.HousePageMapper;
 import io.zpb.house.model.HouseFilter;
 import io.zpb.house.model.HouseForm;
+import io.zpb.house.model.vo.FollowTasks;
 import io.zpb.house.model.vo.HouseViews.Follow;
 import io.zpb.house.model.vo.HouseViews.Options;
 import io.zpb.house.model.vo.HouseViews.Photo;
@@ -103,6 +104,19 @@ public final class HouseQueryRepository {
 
     public List<Long> pageIds(Connection c, HouseFilter filter, long offset) throws SQLException {
         return Mappers.call(c, HousePageMapper.class, mapper -> mapper.ids(filter, offset));
+    }
+
+    public long dueTasks(Connection c, long assignee, String today) throws SQLException {
+        return Mappers.call(c, HouseMapper.class, mapper -> mapper.dueTasks(assignee, today));
+    }
+
+    public List<HouseMapper.TaskCount> taskCounts(Connection c, Long assignee, String today) throws SQLException {
+        return Mappers.call(c, HouseMapper.class, mapper -> mapper.taskCounts(assignee, today));
+    }
+
+    public List<FollowTasks.Item> tasks(
+            Connection c, Long assignee, String today, String status, int limit, long offset) throws SQLException {
+        return Mappers.call(c, HouseMapper.class, mapper -> mapper.tasks(assignee, today, status, limit, offset));
     }
 
     public Long lastId(Connection c) throws SQLException {

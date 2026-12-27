@@ -15,9 +15,18 @@ namespace Qiju
     {
         static readonly string[] Files = { "HouseClient.exe", "Microsoft.Web.WebView2.Core.dll",
             "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt" };
-        // Older launchers verify their cached program by its original transport name.
-        static readonly string ProgramName = String.Equals(Path.GetFileName(typeof(ClientUpdate).Assembly.Location),
-            Files[0], StringComparison.OrdinalIgnoreCase) ? Files[0] : "栖居管理系统.exe";
+        // 旧启动器重启时按它认识的文件名校验，后续更新沿用该启动器的命名。
+        const string LegacyName = "栖居管理系统.exe";
+        const string CurrentName = "栖居房屋管理系统.exe";
+        static readonly string ProgramName = CacheName(Path.GetFileName(typeof(ClientUpdate).Assembly.Location));
+
+        static string CacheName(string launcher)
+        {
+            if (String.Equals(launcher, Files[0], StringComparison.OrdinalIgnoreCase))
+                return Files[0];
+            return String.Equals(launcher, LegacyName, StringComparison.OrdinalIgnoreCase) ? LegacyName : CurrentName;
+        }
+
         const int Limit = 12 * 1024 * 1024;
         internal readonly long Build;
         readonly byte[] archive;
@@ -183,7 +192,10 @@ namespace Qiju
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
                 Directory.GetFileSystemEntries(path).Length != files.Count)
                 throw Invalid();
-            var exe = File.Exists(Path.Combine(path, ProgramName)) ? ProgramName : Files[0];
+            string exe = Array.Find(new[] { CurrentName, LegacyName, Files[0] },
+                name => File.Exists(Path.Combine(path, name)));
+            if (exe == null)
+                throw Invalid();
             foreach (var f in files)
             {
                 var file = new FileInfo(Path.Combine(path, f.Key == Files[0] ? exe : f.Key));

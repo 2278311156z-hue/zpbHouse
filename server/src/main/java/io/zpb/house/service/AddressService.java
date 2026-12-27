@@ -166,9 +166,9 @@ public final class AddressService {
 
     public static Community community(Connection c, long id, Long version) throws SQLException {
         var list = communities(c, id, true);
-        if (list.isEmpty()) throw new ApiError(404, "小区已不存在，请刷新后重试");
+        if (list.isEmpty()) throw new ApiError(404, "小区已不存在，请重新打开地址管理");
         var value = list.getFirst();
-        if (version != null && version != value.version()) throw new ApiError(409, "小区资料已修改，请刷新后重试");
+        if (version != null && version != value.version()) throw new ApiError(409, "小区资料已修改，请重新打开地址管理");
         return value;
     }
 

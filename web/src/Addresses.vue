@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, watch } from 'vue'
+import { ref, shallowRef, computed, watch } from 'vue'
 import {
   Info,
   Plus,
   Search,
-  RefreshCw,
   MapPin,
   Star,
   Trash2,
@@ -13,6 +12,7 @@ import {
   ChevronRight,
   MapPinned,
 } from '@lucide/vue'
+import { usePageData } from './composables/usePageData'
 import Modal from './Modal.vue'
 import { api, explain, session, toast } from './api'
 import { communityLabel } from './utils/format'
@@ -37,7 +37,6 @@ const source = ref('')
 const used = ref(false)
 const page = ref(1)
 const showSources = ref(false)
-const loading = ref(false)
 const error = ref('')
 const saving = ref(false)
 const districts = computed(() => new Map(data.value.districts.map((d) => [d.id, d])))
@@ -77,19 +76,6 @@ function reset() {
   selected.value = 0
   page.value = 1
 }
-async function load() {
-  loading.value = true
-  try {
-    data.value = await getDirectory()
-    if (!districts.value.has(selected.value)) selected.value = 0
-    error.value = ''
-  } catch (e) {
-    error.value = explain(e)
-  } finally {
-    loading.value = false
-  }
-}
-onMounted(load)
 async function setDefault() {
   const id = selected.value === data.value.defaultDistrictId ? 0 : selected.value
   saving.value = true
@@ -105,6 +91,15 @@ async function setDefault() {
 }
 type Kind = '新增区县' | '新增小区' | '编辑小区' | '删除小区' | '删除区县'
 const modal = ref<Kind>()
+const { load, loading } = usePageData(
+  getDirectory,
+  (directory) => {
+    data.value = directory
+    if (!districts.value.has(selected.value)) selected.value = 0
+  },
+  error,
+  () => saving.value || !!modal.value || showSources.value,
+)
 const name = ref('')
 const parent = ref(0)
 const editing = ref<Community>()
@@ -227,9 +222,6 @@ async function save() {
       </button>
     </div>
     <div class="row">
-      <button class="icon refresh" title="刷新" aria-label="刷新" :disabled="loading || saving" @click="load">
-        <RefreshCw />
-      </button>
       <button :disabled="loading || saving" @click="open('新增区县')"><Plus />新增区县</button>
       <button class="primary" :disabled="loading || saving" @click="open('新增小区')">
         <Plus />新增小区
@@ -606,9 +598,6 @@ input[aria-invalid='true'] {
     font-size: 13px;
   }
   .page-title .row:last-child button svg {
-    display: none;
-  }
-  .page-title .row .refresh {
     display: none;
   }
   .toolbar .search {
