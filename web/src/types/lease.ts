@@ -53,6 +53,7 @@ export interface Detail {
 export interface RentStatistics {
   period: string
   today: string
+  years: string[]
   billCount: number
   unpaidCount: number
   billed: number

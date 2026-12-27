@@ -283,6 +283,43 @@ final class LeaseTest {
     }
 
     @Test
+    void rentYearOptionsContainOnlyCurrentAndActualBillingOrCashYearsInAscendingOrder() throws Exception {
+        String current = String.valueOf(today().getYear());
+        assertEquals(List.of(current), api.rentStatistics("all").years());
+        var first = LocalDate.of(1998, 12, 31);
+        var last = LocalDate.of(1999, 12, 30);
+        api.sign(sign(first, last));
+        api.edit(1, edit(1, first, last, "3000", "500", 12));
+        // 年付跨年，1999 年没有新应收日。押金、已作废租金也不能单独产生年份。
+        api.receive(1, new LeaseRequests.Receipt(2, "租金", new BigDecimal("2000"), "1997-12-31", ""));
+        api.receive(1, new LeaseRequests.Receipt(3, "押金", new BigDecimal("500"), "1996-12-31", ""));
+        api.receive(1, new LeaseRequests.Receipt(4, "租金", new BigDecimal("10"), "1995-12-31", ""));
+        as(1);
+        api.cancel(1, 3, new LeaseRequests.VoidInput(5, "作废"));
+        assertEquals(
+                List.of("1997", "1998", current), api.rentStatistics("1997-02").years());
+        api.checkout(1, new LeaseRequests.Checkout(6, first.toString(), "提前退租"));
+        api.receive(1, new LeaseRequests.Receipt(7, "退租金", new BigDecimal("100"), "2000-01-01", ""));
+        int year = today().getYear() + 35;
+        var future = LocalDate.of(year, 12, 31);
+        api.sign(sign(future, future.plusYears(2)));
+        var expected = List.of(
+                "1997",
+                "1998",
+                "2000",
+                current,
+                String.valueOf(year),
+                String.valueOf(year + 1),
+                String.valueOf(year + 2));
+        assertEquals(expected, api.rentStatistics("2000").years());
+        assertEquals(expected, api.rentStatistics("all").years());
+        api.checkout(2, new LeaseRequests.Checkout(1, today().toString(), "取消"));
+        assertEquals(
+                List.of("1997", "1998", "2000", current),
+                api.rentStatistics("all").years());
+    }
+
+    @Test
     void annualAndAllRangesFollowBillDatesAndKeepPrepaymentsInTheirCashYear() throws Exception {
         var first = LocalDate.of(2023, 12, 31);
         var last = LocalDate.of(2024, 3, 16);

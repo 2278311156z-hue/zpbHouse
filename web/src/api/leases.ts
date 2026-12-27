@@ -12,6 +12,19 @@ export async function getRentStatistics(period: string) {
   if (!report?.revision || report.period !== period || !/^\d{4}-\d{2}-\d{2}$/.test(report.today)) {
     throw new Error('请重新选择统计范围')
   }
+  if (
+    !Array.isArray(report.years) ||
+    !report.years.includes(report.today.slice(0, 4)) ||
+    !report.years.every(
+      (year, i) =>
+        typeof year === 'string' &&
+        /^[0-9]{4}$/.test(year) &&
+        year !== '0000' &&
+        (i === 0 || year > report.years[i - 1]),
+    )
+  ) {
+    throw new Error('统计年份异常，请重试')
+  }
   const values = [
     report.billCount,
     report.unpaidCount,

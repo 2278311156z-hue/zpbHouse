@@ -32,6 +32,13 @@
               WHERE lease_id = l.id AND category = '租金' AND voided_by IS NULL), 0)
   </sql>
 
+  <!-- 相同的租期和周期只需计算一次应收年份，取消的预约没有账单。 -->
+  <select id="rentSchedules" resultType="io.zpb.house.dao.entity.RentSchedule">
+    SELECT DISTINCT start_date, COALESCE(checked_out, end_date), cycle
+    FROM leases
+    WHERE checked_out IS NULL OR checked_out &gt;= start_date
+  </select>
+
   <!-- 跨月预付和补交均抵扣原租约最早账单，故本列须查询整个租期的净收款。 -->
   <select id="rentTerms" resultType="io.zpb.house.dao.entity.RentTerms">
     SELECT l.start_date, COALESCE(l.checked_out, l.end_date), l.cycle, l.rent,

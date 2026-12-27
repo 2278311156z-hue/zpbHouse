@@ -69,7 +69,8 @@ public final class LeaseQueries {
             for (var terms : LeaseRepository.rentTerms(c, period)) {
                 summary.add(terms);
             }
-            return summary.report(LeaseRepository.rentCash(c, period), HousePageService.revision(c, day));
+            var years = summary.years(LeaseRepository.rentSchedules(c), LeaseRepository.rentPaymentYears(c));
+            return summary.report(LeaseRepository.rentCash(c, period), years, HousePageService.revision(c, day));
         });
     }
 

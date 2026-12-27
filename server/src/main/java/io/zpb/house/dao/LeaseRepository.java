@@ -8,6 +8,7 @@ import io.zpb.house.dao.entity.LeaseRenewalEntity;
 import io.zpb.house.dao.entity.LeaseRow;
 import io.zpb.house.dao.entity.LeaseTotals;
 import io.zpb.house.dao.entity.RentCash;
+import io.zpb.house.dao.entity.RentSchedule;
 import io.zpb.house.dao.entity.RentTerms;
 import io.zpb.house.dao.mapper.LeaseMapper;
 import io.zpb.house.dao.mapper.LeasePageMapper;
@@ -26,6 +27,14 @@ import java.util.List;
 /** 租约写入所需的查询和更新，沿用业务层传入的事务连接。 */
 public final class LeaseRepository {
     private LeaseRepository() {}
+
+    public static List<RentSchedule> rentSchedules(Connection c) throws SQLException {
+        return Mappers.call(c, LeaseMapper.class, LeaseMapper::rentSchedules);
+    }
+
+    public static List<String> rentPaymentYears(Connection c) throws SQLException {
+        return Mappers.call(c, LeasePaymentMapper.class, LeasePaymentMapper::rentPaymentYears);
+    }
 
     public static List<RentTerms> rentTerms(Connection c, RentPeriod period) throws SQLException {
         String first = period.first().toString();

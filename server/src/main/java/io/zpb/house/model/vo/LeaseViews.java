@@ -26,6 +26,7 @@ public final class LeaseViews {
     public record RentStatistics(
             String period,
             String today,
+            List<String> years,
             int billCount,
             int unpaidCount,
             long billed,

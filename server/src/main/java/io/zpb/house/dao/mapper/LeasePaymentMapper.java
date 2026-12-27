@@ -19,6 +19,8 @@ public interface LeasePaymentMapper extends BaseMapper<LeasePaymentEntity> {
             long voidedAt,
             String reason) {}
 
+    List<String> rentPaymentYears();
+
     RentCash rentCash(@Param("start") String first, @Param("end") String last);
 
     List<Payment> forLease(@Param("leaseId") long leaseId);

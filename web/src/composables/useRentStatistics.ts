@@ -10,6 +10,7 @@ export function useRentStatistics(today: string) {
   const current = ref(today)
   const year = ref(today.slice(0, 4))
   const month = ref(today.slice(5, 7))
+  const years = shallowRef([year.value])
   const report = shallowRef<RentStatistics>()
   const error = ref('')
   const loading = ref(false)
@@ -21,13 +22,6 @@ export function useRentStatistics(today: string) {
     return year.value + '-' + month.value
   })
 
-  const years = computed(() => {
-    // 以服务器年份和当前选择为锚点，选择较早年份时也能继续向前查历史。
-    const now = Number(current.value.slice(0, 4))
-    const start = Math.max(1, Math.min(now, Number(year.value)) - 40)
-    const end = Math.min(9999, Math.max(now, Number(year.value)) + 20)
-    return Array.from({ length: end - start + 1 }, (_, n) => String(end - n).padStart(4, '0'))
-  })
   const months = Array.from({ length: 12 }, (_, n) => String(n + 1).padStart(2, '0'))
   const isCurrent = computed(() => current.value.startsWith(period.value))
 
@@ -46,6 +40,12 @@ export function useRentStatistics(today: string) {
       const data = await getRentStatistics(requested)
       if (id !== sequence || requested !== period.value) return
       current.value = data.today
+      years.value = data.years
+      // 其他电脑可能刚好取消了该年唯一一份预约，避免下拉框停在空选项。
+      if (!data.years.includes(year.value)) {
+        year.value = data.today.slice(0, 4)
+        if (scope.value !== '全部') return
+      }
       report.value = data
     } catch (e) {
       if (id === sequence) error.value = explain(e)
