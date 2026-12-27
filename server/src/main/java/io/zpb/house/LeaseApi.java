@@ -61,9 +61,10 @@ record LeaseApi(HouseStore store) {
             String query = LeaseBook.QUERY + """
                     JOIN house_index i ON i.id=h.id
                     WHERE ?='' OR instr(i.keywords,?)>0 OR instr(lower(l.tenant),?)>0 OR instr(l.phone,?)>0
-                    ORDER BY l.checked_out IS NOT NULL,l.end_date,l.id DESC
-                    """;
-            try (var s = sql(c, query, text, text, text, text); var rows = s.executeQuery()) {
+                    """ + (text.contains("-") ? " OR " + AddressBook.SEARCH_QUALIFIED : "")
+                    + " ORDER BY l.checked_out IS NOT NULL,l.end_date,l.id DESC";
+            Object[] args = text.contains("-") ? new Object[]{text,text,text,text,text} : new Object[]{text,text,text,text};
+            try (var s = sql(c, query, args); var rows = s.executeQuery()) {
                 while (rows.next()) {
                     var lease = LeaseBook.read(rows, day, null);
                     for (String name : TABS) {

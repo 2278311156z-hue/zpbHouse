@@ -4,14 +4,14 @@ import {ChevronDown} from '@lucide/vue'
 import {keyOf,matchesName} from './addresses'
 
 defineOptions({inheritAttrs:false})
-type Option={id:number;name:string;district?:string}
+type Option={id:number;name:string;district?:string;label?:string}
 const props=defineProps<{modelValue:string;items:Option[];placeholder:string;max:number}>()
 const emit=defineEmits<{'update:modelValue':[name:string,district?:string]}>()
 const model=computed({get:()=>props.modelValue,set:value=>emit('update:modelValue',value)})
 const id=useId()
 const opened=ref(false),query=ref(''),active=ref(-1),limit=ref(50)
 const matches=computed(()=>query.value
-  ?props.items.filter(v=>matchesName(v.name,query.value))
+  ?props.items.filter(v=>matchesName(v.label||v.name,query.value))
   :props.items)
 const list=ref<HTMLElement>()
 function show(text=''){
@@ -59,7 +59,7 @@ function more(){
     <span v-if="opened&&matches.length" ref="list" role="listbox" :id="id" @scroll="more">
       <span v-for="(v,i) in matches.slice(0,limit)" :key="v.id" role="option" :id="id+'-'+i"
         :aria-selected="i===active" @mousedown.prevent @click.prevent="choose(v)">
-        <span>{{v.name}}</span><small v-if="v.district">{{v.district}}</small>
+        <span>{{v.label||v.name}}</span><small v-if="v.district&&!v.label">{{v.district}}</small>
       </span>
     </span>
   </span>

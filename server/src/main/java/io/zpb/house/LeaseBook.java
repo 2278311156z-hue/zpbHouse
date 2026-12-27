@@ -110,7 +110,7 @@ final class LeaseBook {
 
     static final String QUERY = """
             SELECT l.*,u.name AS author,a.name AS closer,src.previous_id,dst.renewal_id,
-            """ + RENEWED + """
+            """ + AddressBook.HOUSE_SHARED_NAME + "," + RENEWED + """
                 AS renewed,
                 json_extract(h.payload,'$.district') AS district,json_extract(h.payload,'$.community') AS community,
                 json_extract(h.payload,'$.building') AS building,json_extract(h.payload,'$.unit') AS unit,
@@ -162,7 +162,7 @@ final class LeaseBook {
                  String room, String tenant, String phone, String start, String end, long rent, long deposit, int cycle,
                  String notes, String author, long createdAt, String checkedOut, String closer, String closingNote,
                  long received, long held, Balance balance, long depositDue, long refund, String state, boolean expiring,
-                 long previousId, long renewalId, boolean finished) {}
+                 long previousId, long renewalId, boolean finished, boolean sharedName) {}
 
     static Lease read(ResultSet r, LocalDate today, List<Bill> bills) throws SQLException {
         LocalDate start = LocalDate.parse(r.getString("start_date")), end = LocalDate.parse(r.getString("end_date"));
@@ -183,6 +183,6 @@ final class LeaseBook {
                 r.getString("notes"), r.getString("author"), r.getLong("created_at"), ended, r.getString("closer"),
                 r.getString("closing_note"), paid, held, b, depositDue, refund, state,
                 !finished && next == 0 && !end.isBefore(today) && !end.isAfter(today.plusDays(30)),
-                r.getLong("previous_id"), next, finished);
+                r.getLong("previous_id"), next, finished, r.getBoolean("shared_name"));
     }
 }

@@ -2,8 +2,8 @@
 import {ref,shallowRef,computed,onMounted,watch} from 'vue'
 import {Info,Plus,Search,RefreshCw,MapPin,Star,Trash2,X,ChevronLeft,ChevronRight,MapPinned} from '@lucide/vue'
 import Modal from './Modal.vue'
-import {api,explain,session,toast} from './api'
-import {getDirectory,keyOf,matchesName,type Community,type Directory,type District,type Selection} from './addresses'
+import {api,communityLabel,explain,session,toast} from './api'
+import {communityOptions,getDirectory,keyOf,matchesName,type Community,type Directory,type District,type Selection} from './addresses'
 
 const emit=defineEmits<{browse:[Selection]}>()
 const data=shallowRef<Directory>({districts:[],communities:[],defaultDistrictId:0})
@@ -18,13 +18,11 @@ const counts=computed(()=>{
   for(const row of data.value.communities)totals.set(row.districtId,(totals.get(row.districtId)||0)+1)
   return totals
 })
-const collator=new Intl.Collator('zh-CN',{numeric:true})
-const ordered=computed(()=>data.value.communities.slice().sort((a,b)=>
-  b.count-a.count||collator.compare(a.name,b.name)||a.districtId-b.districtId))
+const communities=computed(()=>communityOptions(data.value))
 const filtered=computed(()=>{
   const query=keyOf(q.value)
-  return ordered.value.filter(c=>(!selected.value||c.districtId===selected.value)
-    &&(!used.value||c.count>0)&&(!source.value||c.builtin===(source.value==='builtin'))&&matchesName(c.name,query))
+  return communities.value.items.filter(c=>(!selected.value||c.districtId===selected.value)
+    &&(!used.value||c.count>0)&&(!source.value||c.builtin===(source.value==='builtin'))&&matchesName(c.label||c.name,query))
 })
 const list=ref<HTMLElement>()
 watch([q,selected,source,used,page],()=>list.value?.scrollTo(0,0))
@@ -60,11 +58,24 @@ type Kind='新增区县'|'新增小区'|'编辑小区'|'删除小区'|'删除区
 const modal=ref<Kind>(),name=ref(''),parent=ref(0),editing=ref<Community>(),message=ref('')
 const removing=computed(()=>modal.value?.startsWith('删除'))
 const isDistrict=computed(()=>modal.value?.endsWith('区县'))
+const confirmed=ref(false)
+watch([name,parent,modal],()=>confirmed.value=false)
+const namesake=computed(()=>{
+  if(modal.value!=='新增小区'||!parent.value)return
+  const matches=communities.value.find(name.value)
+  if(!matches.length||matches.some(c=>c.districtId===parent.value)||keyOf(matches[0].name)!==keyOf(name.value))return
+  const label=communityLabel(matches[0].name,districts.value.get(parent.value)!.name,true)
+  if(!communities.value.find(label).length)return {other:matches[0],label}
+})
 const conflict=computed(()=>{
   if(removing.value||!keyOf(name.value))return ''
   if(isDistrict.value)return data.value.districts.some(d=>keyOf(d.name)===keyOf(name.value))?'该区县已存在':''
-  return data.value.communities.some(c=>c.id!==editing.value?.id&&c.districtId===parent.value&&keyOf(c.name)===keyOf(name.value))
-    ?'该区县已有同名小区，请直接使用':''
+  const row=editing.value
+  if(row&&row.districtId===parent.value&&row.name===name.value)return ''
+  const matches=communities.value.find(name.value).filter(c=>c.id!==row?.id)
+  if(matches.some(c=>c.districtId===parent.value))return '该区县已有同名小区，请直接使用'
+  if(namesake.value&&confirmed.value)return ''
+  return matches.length?'该小区已属于'+matches.map(c=>c.district).join('、')+'，请勿跨区重复创建':''
 })
 function open(kind:Kind,row?:Community){
   modal.value=kind
@@ -95,8 +106,10 @@ async function save(){
       selected.value=row.id
       toast('区县已添加')
     }else{
-      const row=await api<Community>('addresses/communities'+(current?'/'+current.id:''),current?'PUT':'POST',
-        {name:name.value,districtId:parent.value,version:current?.version})
+      const other=confirmed.value?namesake.value?.other:undefined
+      const path=current?'/'+current.id:other?'/'+other.id+'/namesake':''
+      const row=await api<Community>('addresses/communities'+path,current?'PUT':'POST',
+        {name:name.value,districtId:parent.value,version:current?.version??other?.version})
       reset()
       selected.value=row.districtId
       savedId=row.id
@@ -153,13 +166,13 @@ async function save(){
           <tbody>
             <tr v-for="(c,i) in visible" :key="c.id">
               <td>{{offset+i+1}}</td>
-              <td><strong :title="c.name">{{c.name}}</strong></td>
+              <td><strong :title="c.label||c.name">{{c.label||c.name}}</strong></td>
               <td><span :title="districts.get(c.districtId)?.name">{{districts.get(c.districtId)?.name}}</span></td>
               <td><button v-if="c.count" class="link" title="查看该小区房源" @click="browse(c)">{{c.count}} 套<ChevronRight :size="14"/></button><span v-else class="muted">0 套</span></td>
               <td><span :class="{muted:c.builtin}">{{c.builtin?'系统预置':'本地添加'}}</span></td>
               <td v-if="admin"><div class="row">
                 <button class="link" @click="open('编辑小区',c)">编辑</button>
-                <button class="icon remove" :disabled="!!(c.count||c.archived)" :title="c.count||c.archived?'有房源或回收站记录，不能删除':'删除小区'" aria-label="删除小区" @click="open('删除小区',c)"><Trash2 :size="15"/></button>
+                <button class="icon remove" :disabled="!!(c.count||c.archived)" :title="c.count||c.archived?'有房源或回收站记录，不能删除':'删除小区'" aria-label="删除小区" @click="open('删除小区',c);name=c.label||c.name"><Trash2 :size="15"/></button>
               </div></td>
             </tr>
           </tbody>
@@ -198,6 +211,10 @@ async function save(){
           <p v-if="editing&&(editing.count||editing.archived)" class="hint">更改会同步到 {{editing.count}} 套房源<span v-if="editing.archived">和回收站的 {{editing.archived}} 套房源</span>，请确认区县和名称。</p>
         </template>
         <span v-if="conflict||message" class="error" role="alert">{{conflict||message}}</span>
+        <label v-if="namesake" class="row namesake">
+          <input type="checkbox" v-model="confirmed">
+          <span>这是另一个同名小区，显示为“{{namesake.label}}”</span>
+        </label>
       </div>
       <div class="dialog-actions"><button type="button" @click="close" :disabled="saving">取消</button><button :class="removing?'danger':'primary'" :disabled="saving||!!conflict">{{removing?'确认删除':'保存'}}</button></div>
     </form>
@@ -205,6 +222,8 @@ async function save(){
 </template>
 
 <style scoped>
+.form-stack label.namesake{display:flex;flex-direction:row;align-items:center;gap:8px;overflow-wrap:anywhere}
+.namesake input{flex:none}
 .directory{display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:clamp(190px,17vw,266px) minmax(0,1fr)}
 aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border);background:#fbfcff;min-width:0}
 .caption{flex:none;height:57px;padding:0 22px;border-bottom:1px solid var(--border);font-weight:600;font-size:16px}

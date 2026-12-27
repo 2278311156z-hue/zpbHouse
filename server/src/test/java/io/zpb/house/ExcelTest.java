@@ -97,6 +97,29 @@ class ExcelTest {
         assertTrue(repeated.skipped().getFirst().reason().contains("回收站"));
     }
 
+    @Test void importChecksCrossDistrictNamesBothWithinPreviewAndAgainOnConfirmation() throws Exception {
+        var other = form(102).locatedAt(new AddressBook.Location(0,"另一区","测 试花园"));
+        var shared = form(103).locatedAt(new AddressBook.Location(0,"莲湖区","东金花园-莲湖区"));
+        var upload = file(ExcelWriter.write(List.of(form(101),other,shared)));
+        var preview = api.preview(upload);
+        assertEquals(List.of(2,4),preview.accepted());
+        assertEquals(3,preview.skipped().getFirst().line());
+        assertTrue(preview.skipped().getFirst().reason().contains("测试区"));
+
+        // 预检后，另一位用户在另一区先建了同名小区。
+        store.save(null,other);
+        var result = api.save(upload,Set.of(2,4));
+        assertEquals(List.of(4),result.accepted());
+        assertEquals(2,result.skipped().getFirst().line());
+        assertTrue(result.skipped().getFirst().reason().contains("另一区"));
+        assertEquals(2,store.list(false).size());
+        var imported = store.get(2);
+        assertTrue(imported.sharedName());
+        assertEquals("东金花园",imported.form().community());
+        assertEquals("莲湖区",imported.form().district());
+        assertTrue(new AddressApi(store).directory().districts().stream().noneMatch(d -> d.name().equals("测试区")));
+    }
+
     @Test void exportUsesAllPagesAndPreservesContactsAndDangerousLookingText() throws Exception {
         for (int n = 101; n <= 112; n++) store.save(null,form(n));
         var bytes=api.export(Map.of("q","测试花园","size","10","status","空置","page","2")).getBody();

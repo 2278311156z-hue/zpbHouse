@@ -1,6 +1,9 @@
 package io.zpb.house;
 
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -9,6 +12,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /** 只有不可变的 ID 和账号版本进入会话，更名、停用、改密和降级后旧会话立即失效。 */
@@ -22,7 +26,7 @@ final class Accounts {
     private static final Pattern PHONE = Pattern.compile("1[0-9]{10}");
     private static final String DEFAULT_USER_PASSWORD = "123456";
     private final Db db;
-    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(11);
+    private final PasswordEncoder encoder = passwordEncoder();
     private final String dummy = encoder.encode(java.util.UUID.randomUUID().toString());
 
     Accounts(Db db) {
@@ -42,14 +46,28 @@ final class Accounts {
         return value.strip();
     }
 
-    private static boolean validPassword(String value, int minimum) {
-        return value != null && !value.isBlank() && value.length() >= minimum && value.length() <= 64
-                && value.getBytes(StandardCharsets.UTF_8).length <= 72 && !value.contains("\0");
+    private static PasswordEncoder passwordEncoder() {
+        // 新密码使用带版本前缀的 PBKDF2，保留无前缀 BCrypt 旧账号的登录和改密能力。
+        String scheme = "pbkdf2-sha256-600k";
+        var pbkdf2 = new Pbkdf2PasswordEncoder("", 16, 600_000,
+                Pbkdf2PasswordEncoder.SecretKeyFactoryAlgorithm.PBKDF2WithHmacSHA256);
+        var passwords = new DelegatingPasswordEncoder(scheme, Map.of(scheme, pbkdf2));
+        passwords.setDefaultPasswordEncoderForMatches(new BCryptPasswordEncoder(11));
+        return passwords;
     }
 
-    private String hash(String value, int minimum) {
-        if (!validPassword(value, minimum)) throw new ApiError(400, "密码需 " + minimum + "～64 个字符，中文等多字节文字合计不超过 72 字节");
+    private String hash(String value) {
+        if (value == null || value.codePointCount(0, value.length()) < 6) {
+            throw new ApiError(400, "密码至少 6 个字符");
+        }
         return encoder.encode(value);
+    }
+
+    private boolean matches(String value, String digest) {
+        if (value == null || value.isEmpty()) return false;
+        // 旧库不可能含有超过 BCrypt 字节范围的密码，避免按相同前缀误匹配。
+        if (digest.startsWith("$2") && value.getBytes(StandardCharsets.UTF_8).length > 72) return false;
+        return encoder.matches(value, digest);
     }
 
     boolean needsSetup() throws SQLException {
@@ -61,19 +79,23 @@ final class Accounts {
     Ticket authenticate(String phone, String password) throws SQLException {
         String digest = dummy;
         Ticket result = null;
+        boolean enabled = false;
         try (var conn = db.open(); var sql = conn.prepareStatement(
-                "SELECT id, revision, password_hash FROM users WHERE phone=? AND enabled=1")) {
+                "SELECT id, revision, password_hash, enabled FROM users WHERE phone=?")) {
             sql.setString(1, checkPhone(phone));
             try (var row = sql.executeQuery()) {
                 if (row.next()) {
                     result = new Ticket(row.getLong("id"), row.getLong("revision"));
                     digest = row.getString("password_hash");
+                    enabled = row.getBoolean("enabled");
                 }
             }
         }
-        if (!validPassword(password, 6) || !encoder.matches(password, digest) || result == null) {
-            throw new ApiError(401, "手机号或密码错误，或账号已停用");
+        if (!matches(password, digest) || result == null) {
+            throw new ApiError(401, "手机号或密码错误");
         }
+        // 只有密码验证通过后才告知账号状态。
+        if (!enabled) throw new ApiError(401, "账号已停用，请联系管理员");
         return result;
     }
 
@@ -100,7 +122,7 @@ final class Accounts {
         String name = checkName(user.name());
         String password = user.password();
         if (!initial && (password == null || password.isEmpty())) password = DEFAULT_USER_PASSWORD;
-        String digest = hash(password, initial ? 8 : 6);
+        String digest = hash(password);
         String query = """
                 INSERT INTO users(name,phone,password_hash,admin,created_at)
                 SELECT ?,?,?,?,?
@@ -152,8 +174,8 @@ final class Accounts {
                 saved = row.getString(1);
             }
         }
-        if (!validPassword(oldPassword, 6) || !encoder.matches(oldPassword, saved)) throw new ApiError(400, "原密码错误");
-        String digest = hash(newPassword, 6);
+        if (!matches(oldPassword, saved)) throw new ApiError(400, "原密码错误");
+        String digest = hash(newPassword);
         try (var conn = db.open(); var sql = conn.prepareStatement("""
                 UPDATE users SET password_hash=?, must_change=0, revision=revision+1
                 WHERE id=? AND revision=? AND enabled=1
@@ -194,7 +216,7 @@ final class Accounts {
         }
         String phone = checkPhone(user.phone());
         String name = checkName(user.name());
-        String digest = reset ? hash(user.password(), 6) : null;
+        String digest = reset ? hash(user.password()) : null;
         try (var conn = db.open()) {
             conn.setAutoCommit(false);
             try (var sql = conn.prepareStatement("""

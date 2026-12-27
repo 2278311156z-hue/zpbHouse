@@ -112,7 +112,10 @@ record HousePages(HouseStore store) {
             order = " ORDER BY " + sort + (flag("asc") ? " ASC" : " DESC") + ",i.id DESC";
             args.add(deleted ? 1 : 0);
             String search = HouseIndex.normalize(text("q"));
-            if (!search.isEmpty()) add("instr(i.keywords,?)>0", search);
+            if (search.contains("-")) {
+                add("(instr(i.keywords,?)>0 OR " + AddressBook.SEARCH_QUALIFIED + ")", search);
+                args.add(search);
+            } else if (!search.isEmpty()) add("instr(i.keywords,?)>0", search);
             equal("district", "i.district");
             int communityId = integer("communityId", 0);
             if (communityId < 0) throw new ApiError(400, "小区编号无效");

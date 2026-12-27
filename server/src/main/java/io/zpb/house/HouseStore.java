@@ -23,7 +23,7 @@ final class HouseStore {
                   String subject, String content, String nextDate, Long assigneeId, String assigneeName,
                   boolean done) {}
     record View(long id, String code, long version, long creatorId, String creatorName, long createdAt,
-                long updatedAt, @JsonUnwrapped HouseForm form, List<Photo> photos, List<Follow> follows) {}
+                long updatedAt, @JsonUnwrapped HouseForm form, boolean sharedName, List<Photo> photos, List<Follow> follows) {}
 
     private final Db db;
     // SQLite 同时只能提交一笔写入。让本进程的写请求按到达顺序排队，避免多个连接反复争锁。
@@ -396,8 +396,8 @@ final class HouseStore {
             args.addAll(ids);
         }
         Object[] values = args.toArray();
-        try (var stmt = sql(c, """
-                    SELECT h.*,u.name FROM houses h JOIN users u ON h.creator_id=u.id
+        try (var stmt = sql(c, "SELECT h.*,u.name," + AddressBook.HOUSE_SHARED_NAME + """
+                    FROM houses h JOIN users u ON h.creator_id=u.id
                     WHERE
                     """ + filter + " ORDER BY h.updated_at DESC,h.id DESC", values);
              var r = stmt.executeQuery()) {
@@ -405,7 +405,8 @@ final class HouseStore {
                 long number = r.getLong("id");
                 var view = new View(number, code(number), r.getLong("version"), r.getLong("creator_id"),
                         r.getString("name"), r.getLong("created_at"), r.getLong("updated_at"),
-                        json.readValue(r.getString("payload"), HouseForm.class), new ArrayList<>(), new ArrayList<>());
+                        json.readValue(r.getString("payload"), HouseForm.class), r.getBoolean("shared_name"),
+                        new ArrayList<>(), new ArrayList<>());
                 index.put(number, view);
             }
         }

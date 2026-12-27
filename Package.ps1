@@ -2,6 +2,7 @@
 param(
     [string]$PublicKey = (Join-Path $HOME '.zpb\issuer\main.pub.pem'),
     [switch]$CheckOnly,
+    [switch]$InstallerBuild,
     [switch]$GetInventory
 )
 $ErrorActionPreference = 'Stop'
@@ -100,7 +101,12 @@ try {
 if ($GetInventory) { return $server }
 if ($CheckOnly) { Write-Output 'Production package inputs are ready.'; return }
 
-# Keep both local launch paths, but distribute only the server ZIP. Its client/ directory is portable.
+# For MSI builds the ZIP is only an internal reference for the installer tests.
+$archiveDir = $Release
+if ($InstallerBuild) {
+    $archiveDir = Join-Path $PSScriptRoot '.tools\msi-build'
+    $null = New-Item -ItemType Directory -Path $archiveDir -Force
+}
 $running = @(Get-Process -Name '栖居管理系统','栖居管理服务端',HouseClient,HouseServer,java -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -and $_.Path.StartsWith($Release + '\', [StringComparison]::OrdinalIgnoreCase)
 })
@@ -108,7 +114,7 @@ if ($running.Count) { throw 'Exit the clients and stop the server in release bef
 
 function Publish-HouseBundle([string]$Name, $Inventory) {
     $folder = Join-Path $Release $Name
-    $archivePath = Join-Path $Release "$Name-Windows-x64.zip"
+    $archivePath = Join-Path $archiveDir "$Name-Windows-x64.zip"
     foreach ($file in $Inventory.GetEnumerator()) {
         $destination = Join-Path $folder $file.Key
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force

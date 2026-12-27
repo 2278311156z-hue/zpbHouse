@@ -383,7 +383,7 @@ final class HouseTest {
         }
     }
 
-    @Test void directoryRestChecksPermissionsScopedNamesAndPerUserDefaults() throws Exception {
+    @Test void directoryRestChecksPermissionsGlobalNamesAndPerUserDefaults() throws Exception {
         var api = new AddressApi(store);
         var list = api.directory();
         var builtin = list.districts().stream().filter(d -> d.name().equals("雁塔区")).findFirst().orElseThrow();
@@ -424,7 +424,10 @@ final class HouseTest {
         assertEquals(0, api.directory().defaultDistrictId());
         assertEquals(409, assertThrows(ApiError.class, () -> api.removeDistrict(district.id())).http());
         assertEquals(400, assertThrows(ApiError.class, () -> api.choose(new AddressApi.Entry(999999L,null,null))).http());
-        api.addCommunity(new AddressApi.Entry(builtin.id(),"望城a座",null));
+        var conflict = assertThrows(ApiError.class, () -> api.addCommunity(
+                new AddressApi.Entry(builtin.id(),"望城a座",null)));
+        assertEquals(409, conflict.http());
+        assertTrue(conflict.getMessage().contains(district.name()));
         mvc.perform(delete(path + "/" + added.id()).param("version","9").requestAttr(role,admin))
                 .andExpect(status().isConflict());
         mvc.perform(delete(path + "/" + added.id()).param("version","1").requestAttr(role,admin))
@@ -457,6 +460,10 @@ final class HouseTest {
         var duplicate = new AddressApi.Entry(target.id(),"已存在小区",1L);
         api.addCommunity(duplicate);
         assertEquals(409,assertThrows(ApiError.class, () -> api.change(info.id(),duplicate)).http());
+        var clash = new AddressApi.Entry(info.districtId(),"已存在 小区",info.version());
+        var conflict = assertThrows(ApiError.class, () -> api.change(info.id(),clash));
+        assertEquals(409, conflict.http());
+        assertTrue(conflict.getMessage().contains(target.name()));
         assertEquals(409,assertThrows(ApiError.class, () -> api.removeCommunity(info.id(),null)).http());
         var change = new AddressApi.Entry(target.id(),"同步更名苑",1L);
         var before = page.currentRevision();
@@ -490,16 +497,101 @@ final class HouseTest {
         }
     }
 
-    @Test void concurrentAddressAddsHaveOnlyOneWinner() throws Exception {
+    @Test void sharedNamesKeepSeparateIdsAndAcceptOnlyTheirOwnDistrictSuffix() throws Exception {
         var api = new AddressApi(store);
-        long id = api.directory().districts().getFirst().id();
+        var directory = api.directory();
+        var rows = directory.communities().stream().filter(a -> a.name().equals("东金花园")).toList();
+        assertEquals(2, rows.size());
+        for (var row : rows) {
+            String district = directory.districts().stream().filter(d -> d.id()==row.districtId())
+                    .findFirst().orElseThrow().name();
+            var input = form.locatedAt(new AddressBook.Location(0,district,"东金花园-" + district));
+            var saved = store.save(null,input);
+            assertTrue(saved.sharedName());
+            assertEquals("东金花园",saved.form().community());
+            assertEquals(district,saved.form().district());
+        }
+        var fresh = new HouseStore(db);
+        var pages = new HousePages(fresh);
+        for (var row : rows) {
+            var page = pages.page(Map.of("communityId",String.valueOf(row.id())));
+            assertEquals(1,page.total());
+            assertTrue(page.items().getFirst().sharedName());
+            var house = page.items().getFirst();
+            var match = pages.page(Map.of("q","东金花园-" + house.form().district()));
+            assertEquals(1,match.total());
+            assertEquals(house.id(), match.items().getFirst().id());
+        }
+        var mismatch = form.locatedAt(new AddressBook.Location(0,"新城区","东金花园-莲湖区"));
+        var conflict = assertThrows(ApiError.class, () -> fresh.save(null,mismatch));
+        assertEquals(409,conflict.http());
+        assertTrue(conflict.getMessage().contains("莲湖区"));
+        var third = form.locatedAt(new AddressBook.Location(0,"第三测试区","东 金花园"));
+        assertEquals(409,assertThrows(ApiError.class, () -> fresh.save(null,third)).http());
+        assertEquals(directory.districts(),api.directory().districts());
+    }
+
+    @Test void explicitNamesakeOnlyAddsAnotherDistrictAndLeavesOriginalHomeInPlace() throws Exception {
+        as(1);
+        var api = new AddressApi(store);
+        var saved = store.save(null, form);
+        var original = api.directory().communities().stream().filter(c -> c.count()==1).findFirst().orElseThrow();
+        var second = api.addDistrict(new AddressApi.Entry(null,"测试-新区",null));
+        var entry = new AddressApi.Entry(second.id(),original.name(),original.version());
+        assertEquals(409,assertThrows(ApiError.class, () -> api.addCommunity(entry)).http());
+        assertEquals(409,assertThrows(ApiError.class, () -> api.addNamesake(original.id(),
+                new AddressApi.Entry(second.id(),"不相干的小区",original.version()))).http());
+        var namesake = api.addNamesake(original.id(),entry);
+        assertNotEquals(original.id(),namesake.id());
+        assertEquals(second.id(),namesake.districtId());
+        assertEquals(0,namesake.count());
+        assertTrue(store.get(saved.id()).sharedName());
+        assertEquals(saved.form(),store.get(saved.id()).form());
+        assertEquals(409,assertThrows(ApiError.class, () -> api.addNamesake(original.id(),entry)).http());
+        api.removeCommunity(namesake.id(), namesake.version());
+        assertFalse(store.get(saved.id()).sharedName());
+    }
+
+    @Test void legacyBackfillKeepsSameNameInItsOriginalDistrict() throws Exception {
+        var first = store.save(null,form);
+        assertFalse(first.sharedName());
+        var legacy = form.locatedAt(new AddressBook.Location(0,"碑林区","青禾苑")).validated();
+        try (var c = db.open()) {
+            HouseStore.update(c, """
+                    INSERT INTO houses(address_key,payload,creator_id,created_at,updated_at,version)
+                    VALUES(?,?,2,1,1,4)
+                    """, mapper.writeValueAsString(legacy.addressKey()),mapper.writeValueAsString(legacy));
+        }
+        var upgraded = new HouseStore(db);
+        assertTrue(upgraded.get(first.id()).sharedName());
+        assertEquals(legacy,upgraded.get(2).form());
+        assertEquals(4,upgraded.get(2).version());
+        var rows = new AddressApi(upgraded).directory().communities().stream()
+                .filter(a -> HouseIndex.normalize(a.name()).equals("青禾苑")).toList();
+        assertEquals(2,rows.size());
+        var fresh = new HouseStore(db);
+        var additional = mapper.readValue(JSON.replace("801室","802室"),HouseForm.class);
+        for (var district : List.of("雁塔区","碑林区")) {
+            var saved = fresh.save(null,additional.locatedAt(new AddressBook.Location(0,district,"青禾苑")));
+            assertEquals(district,saved.form().district());
+            assertTrue(saved.sharedName());
+        }
+        var pages = new HousePages(fresh);
+        for (var row : rows) assertEquals(2,pages.page(Map.of("communityId",String.valueOf(row.id()))).total());
+    }
+
+    @Test void concurrentAddressAddsAcrossDistrictsHaveOnlyOneWinner() throws Exception {
+        var api = new AddressApi(store);
+        var districts = api.directory().districts();
+        var entries = List.of(new AddressApi.Entry(districts.get(0).id(),"地址并发Ａ苑",null),
+                new AddressApi.Entry(districts.get(1).id(),"地 址并发a苑",null));
         var gate = new CyclicBarrier(2);
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
-            var futures = List.of("地址并发Ａ苑","地 址并发a苑").stream().map(name -> threads.submit(() -> {
+            var futures = entries.stream().map(entry -> threads.submit(() -> {
                 as(2);
                 gate.await();
                 try {
-                    api.addCommunity(new AddressApi.Entry(id,name,null));
+                    api.addCommunity(entry);
                     return true;
                 } catch (ApiError e) {
                     assertEquals(409,e.http());
@@ -556,13 +648,17 @@ final class HouseTest {
         assertTrue(rows.stream().allMatch(AddressBook.Community::builtin));
         api.change(rows.getFirst().id(),new AddressApi.Entry(district.id(),"北苑新村",1L));
         api.removeCommunity(rows.getLast().id(),1L);
+        var manual = api.addCommunity(new AddressApi.Entry(district.id(),"手录小区",null));
+        String additions = "独立清单区\t西苑\n另一区\t北苑新村\n另一区\t手录 小区\n";
         store.tx(true, c -> {
-            AddressBook.importSeed(c,(data + "独立清单区\t西苑\n").getBytes(StandardCharsets.UTF_8));
+            AddressBook.importSeed(c,(data + additions).getBytes(StandardCharsets.UTF_8));
             return null;
         });
         var fresh = new AddressApi(new HouseStore(db)).directory();
-        assertEquals(List.of("北苑新村","西苑"),fresh.communities().stream()
+        assertEquals(List.of("北苑新村",manual.name(),"西苑"),fresh.communities().stream()
                 .filter(a -> a.districtId()==district.id()).map(AddressBook.Community::name).toList());
+        assertEquals(2,fresh.communities().stream().filter(a ->
+                List.of("北苑新村","手录小区").contains(HouseIndex.normalize(a.name()))).count());
     }
 
     @Test void conflictingSecondHomeRollsBackFirstHomeHistoryAndDictionary() throws Exception {

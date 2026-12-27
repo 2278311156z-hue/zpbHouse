@@ -70,8 +70,9 @@ public class Application {
         var pem = new ClassPathResource("license-keys/main.pub.pem");
         if (!pem.exists()) throw new IllegalStateException("缺少正式或演示公钥 main.pub.pem，请检查打包参数");
         var key = LicenseKeys.parsePem(pem.getContentAsString(StandardCharsets.US_ASCII));
-        return LicenseClients.open(DEMO ? "house-manager-demo" : "house-manager",
-                db.dir().resolve("license"), Map.of("main", key));
+        var directory = db.dir().resolve("license");
+        return DEMO ? LicenseClients.open("house-manager-demo", directory, Map.of("main", key))
+                : LicenseClients.openForDevice("house-manager", directory, Map.of("main", key));
     }
 }
 

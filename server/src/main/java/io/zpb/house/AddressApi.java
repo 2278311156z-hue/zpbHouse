@@ -71,6 +71,18 @@ record AddressApi(HouseStore store) {
         });
     }
 
+    /** 只有在地址管理中明确确认另一处同名小区时才允许跨区新增。 */
+    @PostMapping("/communities/{id}/namesake")
+    AddressBook.Community addNamesake(@PathVariable long id, @RequestBody Entry input) throws SQLException {
+        return store.tx(true, c -> {
+            var other = AddressBook.community(c, id, input.version());
+            var district = AddressBook.district(c, input.districtId());
+            var location = AddressBook.addNamesake(c, other, district, input.name());
+            update(c, "UPDATE house_revision SET value=value+1 WHERE id=1");
+            return AddressBook.community(c, location.id(), null);
+        });
+    }
+
     @PutMapping("/communities/{id}")
     AddressBook.Community change(@PathVariable long id, @RequestBody Entry input) throws SQLException {
         Actor.requireAdmin();
@@ -78,6 +90,8 @@ record AddressApi(HouseStore store) {
             var previous = AddressBook.community(c, id, input.version());
             var district = AddressBook.district(c, input.districtId());
             AddressBook.change(c, store, previous, district, input.name());
+            // 即使该条目没有房源，另一区的同名房源也可能需要去掉区县后缀。
+            update(c, "UPDATE house_revision SET value=value+1 WHERE id=1");
             return AddressBook.community(c, id, null);
         });
     }
@@ -90,6 +104,7 @@ record AddressApi(HouseStore store) {
             if (row.count() != 0) throw new ApiError(409, "该小区仍有关联房源，不能删除");
             if (row.archived() != 0) throw new ApiError(409, "回收站仍有该小区的房源，不能删除");
             update(c, "DELETE FROM address_community WHERE id=?", id);
+            update(c, "UPDATE house_revision SET value=value+1 WHERE id=1");
             return null;
         });
     }

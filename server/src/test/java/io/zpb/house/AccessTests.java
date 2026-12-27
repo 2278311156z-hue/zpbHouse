@@ -28,6 +28,12 @@ class AccessTests {
     private static final Accounts.Form ADMIN = new Accounts.Form("杨", "13900001111", true, true, "Test-Adm1", null);
     private static final Accounts.Form STAFF = new Accounts.Form("林", "13900002222", false, true, "Temp-Staff8", null);
 
+    private static void assertLoginDenied(Accounts accounts, String phone, String password, String message) {
+        var error = assertThrows(ApiError.class, () -> accounts.authenticate(phone, password));
+        assertEquals(401, error.http());
+        assertEquals(message, error.getMessage());
+    }
+
     @Test
     void accountsAndSessions(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
@@ -39,7 +45,8 @@ class AccessTests {
         assertTrue(accounts.resolve(admin).admin());
         assertFalse(accounts.resolve(admin).mustChange());
         assertEquals(409, assertThrows(ApiError.class, () -> accounts.create(STAFF, true)).http());
-        assertEquals(401, assertThrows(ApiError.class, () -> accounts.authenticate(ADMIN.phone(), "BadPass8")).http());
+        assertLoginDenied(accounts, ADMIN.phone(), "BadPass8", "手机号或密码错误");
+        assertLoginDenied(accounts, "13900009999", ADMIN.password(), "手机号或密码错误");
         assertEquals(admin, accounts.authenticate(ADMIN.phone(), ADMIN.password()));
         var user = accounts.create(STAFF, false);
         assertEquals(409, assertThrows(ApiError.class, () -> accounts.create(STAFF, false)).http());
@@ -52,7 +59,8 @@ class AccessTests {
         assertThrows(ApiError.class, () -> accounts.update(admin, admin.id(), disabled));
         accounts.update(admin, user.id(), disabled);
         assertNull(accounts.resolve(changed));
-        assertThrows(ApiError.class, () -> accounts.authenticate(STAFF.phone(), "Test-Staff9"));
+        assertLoginDenied(accounts, STAFF.phone(), STAFF.password(), "手机号或密码错误");
+        assertLoginDenied(accounts, STAFF.phone(), "Test-Staff9", "账号已停用，请联系管理员");
         assertEquals(1, accounts.people().size());
         accounts.update(admin, user.id(), STAFF);
         assertFalse(accounts.resolve(accounts.authenticate(STAFF.phone(), STAFF.password())).mustChange());
@@ -68,8 +76,10 @@ class AccessTests {
         var unset = new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, null, null);
         var sixDigits = new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, "123456", null);
         assertThrows(ApiError.class, () -> accounts.create(unset, true));
-        assertThrows(ApiError.class, () -> accounts.create(sixDigits, true));
-        var admin = accounts.create(ADMIN, true);
+        var tooShort = new Accounts.Form(ADMIN.name(), ADMIN.phone(), true, true, "12345", null);
+        assertEquals("密码至少 6 个字符", assertThrows(ApiError.class, () -> accounts.create(tooShort, true)).getMessage());
+        var admin = accounts.create(new Accounts.Form(ADMIN.name(), ADMIN.phone(), true, true, "123456", null), true);
+        assertEquals(admin, accounts.authenticate(ADMIN.phone(), "123456"));
         var initial = accounts.create(unset, false);
         assertEquals(initial, accounts.authenticate(STAFF.phone(), "123456"));
         assertFalse(accounts.resolve(initial).mustChange());
@@ -86,6 +96,44 @@ class AccessTests {
         var extra = new Accounts.Form("新管理员", "13900003333", true, true, "", null);
         accounts.create(extra, false);
         assertTrue(accounts.resolve(accounts.authenticate(extra.phone(), "123456")).admin());
+    }
+
+    @Test
+    void passwordLengthCountsCharactersAndPreservesLongValues(@TempDir Path root) throws Exception {
+        var db = new Db(root.toString());
+        var accounts = new Accounts(db);
+        var admin = accounts.create(ADMIN, true);
+        String five = "🌟".repeat(5);
+        var shortForm = new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, five, null);
+        assertThrows(ApiError.class, () -> accounts.create(shortForm, false));
+        var user = accounts.create(new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, five + "星", null), false);
+        assertThrows(ApiError.class, () -> accounts.update(admin, user.id(), shortForm));
+        assertEquals(user, accounts.authenticate(STAFF.phone(), five + "星"));
+        String prefix = "中文".repeat(4096);
+        accounts.update(admin, user.id(), new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, prefix + "甲", null));
+        var reopened = new Accounts(db);
+        assertLoginDenied(reopened, STAFF.phone(), prefix + "乙", "手机号或密码错误");
+        var ticket = reopened.authenticate(STAFF.phone(), prefix + "甲");
+        var changed = reopened.changePassword(ticket, prefix + "甲", " 中文密码 ");
+        assertEquals(changed, reopened.authenticate(STAFF.phone(), " 中文密码 "));
+        assertLoginDenied(reopened, STAFF.phone(), "中文密码", "手机号或密码错误");
+    }
+
+    @Test
+    void existingBcryptPasswordsStillWorkAndCanBeChanged(@TempDir Path root) throws Exception {
+        var db = new Db(root.toString());
+        var accounts = new Accounts(db);
+        var admin = accounts.create(ADMIN, true);
+        String legacy = "x".repeat(72);
+        var bcrypt = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
+        try (var conn = db.open()) {
+            HouseStore.update(conn, "UPDATE users SET password_hash=? WHERE id=?", bcrypt.encode(legacy), admin.id());
+        }
+        assertEquals(admin, accounts.authenticate(ADMIN.phone(), legacy));
+        assertLoginDenied(accounts, ADMIN.phone(), legacy + "a", "手机号或密码错误");
+        var changed = accounts.changePassword(admin, legacy, legacy + "a");
+        assertEquals(changed, accounts.authenticate(ADMIN.phone(), legacy + "a"));
+        assertLoginDenied(accounts, ADMIN.phone(), legacy + "b", "手机号或密码错误");
     }
 
     @Test

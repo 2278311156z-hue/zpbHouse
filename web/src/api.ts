@@ -11,7 +11,7 @@ export const newOwner = () => ({name:'',phone:'',wechat:'',notes:''})
 export const statuses = ['空置','在租','待入住','维修中']
 export const blank = () => ({
   id:0, version:0, code:'', creatorId:0, creatorName:'', createdAt:0, updatedAt:0,
-  district:'', community:'', building:'', unit:'', room:'', address:'', orientation:'', decoration:'',
+  district:'', community:'', sharedName:false, building:'', unit:'', room:'', address:'', orientation:'', decoration:'',
   elevator:'', year:'', facilities:'', keys:'', availableDate:'', notes:'', status:'空置', payment:'', tags:'',
   area:0, rent:0, bedrooms:2, living:1, bathrooms:1, kitchens:1, balconies:1,
   floor:0, totalFloors:0, owners:[newOwner()], photos:[] as Photo[], follows:[] as Follow[]
@@ -36,6 +36,10 @@ export function toast(text:string){
   timer=window.setTimeout(()=>banner.value='',2700)
 }
 export function explain(e:unknown){return e instanceof Error ? e.message : '操作失败，请重试'}
+const passwordMinimum=6
+export const passwordHint=`至少 ${passwordMinimum} 个字符`
+// 字符串迭代按 Unicode 码点计数，原生 minlength 会按 UTF-16 代码单元计数。
+export function passwordError(value:string){return [...value].length<passwordMinimum?'密码'+passwordHint:''}
 export async function api<T=void>(path:string,method='GET',body?:unknown):Promise<T>{
   const csrf=session.csrf
   const headers:Record<string,string>={}
@@ -73,7 +77,8 @@ export function dateText(ms:number,withTime=true){
   const date=new Date(ms+8*3600000).toISOString()
   return date.slice(0,10)+(withTime?' '+date.slice(11,16):'')
 }
-export const address=(h:House)=>[h.community, h.building&&(/^\d+[A-Za-z]?$/.test(h.building)?h.building+'栋':h.building),h.unit&&(/^\d+$/.test(h.unit)?h.unit+'单元':h.unit),h.room].filter(Boolean).join(' ')
+export const communityLabel=(name:string,district:string,shared:boolean)=>shared&&district?name+'-'+district:name
+export const address=(h:House)=>[communityLabel(h.community,h.district,h.sharedName), h.building&&(/^\d+[A-Za-z]?$/.test(h.building)?h.building+'栋':h.building),h.unit&&(/^\d+$/.test(h.unit)?h.unit+'单元':h.unit),h.room].filter(Boolean).join(' ')
 export const formatMoney=(n:number)=>Number(n).toLocaleString('zh-CN',{maximumFractionDigits:2})
 export const cover=(h:House)=>h.photos.find(p=>p.cover)??h.photos[0]
 export const photoUrl=(p:Photo,small=false)=>'/api/photos/'+p.id+(small?'?thumb=true':'')

@@ -24,6 +24,19 @@ final class AddressBook {
     record Location(long id, String district, String community) {}
     private record Pair(String district, String community) {}
 
+    // 只在读取时判断是否重名，原始档案、地址键和历史记录始终使用原小区名。
+    static final String HOUSE_SHARED_NAME = """
+            EXISTS(SELECT 1 FROM house_index hi JOIN address_community a ON a.id=hi.community_id
+                   JOIN address_community b ON b.name_key=a.name_key AND b.id<>a.id
+                   WHERE hi.id=h.id) AS shared_name
+            """;
+    // 对复制自列表的完整名称做精确查找，不按连字符拆分可能含有连字符的地名。
+    static final String QUALIFIED_IDS = """
+            SELECT a.id FROM address_community a JOIN address_district d ON d.id=a.district_id
+            WHERE a.name_key||'-'||d.name_key=?
+            """;
+    static final String SEARCH_QUALIFIED = "i.community_id IN (" + QUALIFIED_IDS + ")";
+
     private AddressBook() {}
 
     /** 在 HouseIndex 的升级事务中运行，任何一条失败都不留下半份字典。 */
@@ -62,6 +75,7 @@ final class AddressBook {
                 linked = column.next();
             }
             if (!linked) s.execute("ALTER TABLE house_index ADD COLUMN community_id INTEGER REFERENCES address_community(id)");
+            s.execute("CREATE INDEX IF NOT EXISTS community_by_name ON address_community(name_key)");
             s.execute("CREATE INDEX IF NOT EXISTS house_by_community ON house_index(community_id,deleted)");
             s.execute("""
                     CREATE INDEX IF NOT EXISTS house_unlinked ON house_index(district,community)
@@ -119,9 +133,12 @@ final class AddressBook {
             }
             insert.executeBatch();
         }
+        // 预置清单本身有跨区同名，保留原有各区候选。增量导入不能把已手录或调整过的小区重新建到别区。
         try (var insert = sql(c, """
                      INSERT INTO address_community(district_id,name,name_key,builtin)
-                     VALUES ((SELECT id FROM address_district WHERE name_key=?),?,?,1)
+                     SELECT (SELECT id FROM address_district WHERE name_key=?),?,?,1
+                     WHERE NOT EXISTS (SELECT 1 FROM address_community
+                         WHERE name_key=? AND (builtin=0 OR version>1))
                      ON CONFLICT(district_id,name_key) DO NOTHING
                      """);
              var mark = sql(c, "INSERT INTO address_seed(district_key,community_key) VALUES(?,?)")) {
@@ -130,6 +147,7 @@ final class AddressBook {
                 insert.setString(1, key.district());
                 insert.setString(2, pair.getValue());
                 insert.setString(3, key.community());
+                insert.setString(4, key.community());
                 insert.addBatch();
                 mark.setString(1, key.district());
                 mark.setString(2, key.community());
@@ -153,7 +171,14 @@ final class AddressBook {
                 while (r.next()) pairs.add(new Pair(r.getString(1), r.getString(2)));
             }
             for (var pair : pairs) {
-                var location = resolve(c, pair.district(), pair.community());
+                // 旧库的同名房源不能跨区合并。仅为既有档案按原区县补齐关联。
+                var district = addDistrict(c, pair.district(), true);
+                var value = name(pair.community(), true);
+                var key = HouseIndex.normalize(value);
+                var location = lookup(c, district, key, 0, false);
+                if (location == null || !location.district().equals(district.name())) {
+                    location = insertCommunity(c, district, value, key);
+                }
                 update(c, """
                         UPDATE house_index SET community_id=?,district=?,community=?
                         WHERE community_id IS NULL AND district=? AND community=?
@@ -235,16 +260,32 @@ final class AddressBook {
         return value;
     }
 
-    /** 已有同名记录时，房源录入复用现有记录；显式新增或改名则提示冲突。 */
+    /** 房源只可复用本区记录。优先匹配原名，再识别用户从界面复制的“小区-区县”。 */
+    private static Location lookup(Connection c, District district, String key, long except, boolean acceptLabel)
+            throws SQLException {
+        boolean qualified = acceptLabel && key.contains("-");
+        String lookup = qualified ? "(a.name_key=? OR a.id IN (" + QUALIFIED_IDS + "))" : "a.name_key=?";
+        String query = """
+                SELECT a.id,a.name,a.district_id,d.name FROM address_community a
+                JOIN address_district d ON d.id=a.district_id
+                WHERE a.id<>? AND
+                """ + lookup + " ORDER BY a.name_key=? DESC, a.district_id=? DESC, a.id LIMIT 1";
+        Object[] args = qualified ? new Object[]{except,key,key,key,district.id()} : new Object[]{except,key,key,district.id()};
+        try (var q = sql(c, query, args); var row = q.executeQuery()) {
+            if (!row.next()) return null;
+            return new Location(row.getLong(1), row.getString(4), row.getString(2));
+        }
+    }
+
     private static Location existing(Connection c, District district, String key, long except, boolean reuse)
             throws SQLException {
-        try (var q = sql(c, """
-                SELECT id,name FROM address_community WHERE district_id=? AND name_key=? AND id<>?
-                """, district.id(), key, except); var row = q.executeQuery()) {
-            if (!row.next()) return null;
-            if (!reuse) throw new ApiError(409, "该区县下已存在同名小区，请直接选择");
-            return new Location(row.getLong(1), district.name(), row.getString(2));
+        var found = lookup(c, district, key, except, true);
+        if (found == null) return null;
+        if (!found.district().equals(district.name())) {
+            throw new ApiError(409, "“" + found.community() + "”已属于" + found.district() + "，请核对区县，不能跨区重复创建");
         }
+        if (!reuse) throw new ApiError(409, "该区县下已存在同名小区，请直接选择");
+        return found;
     }
 
     static Location addCommunity(Connection c, District district, String raw, boolean reuse) throws SQLException {
@@ -252,6 +293,26 @@ final class AddressBook {
         String key = HouseIndex.normalize(value);
         var location = existing(c, district, key, 0, reuse);
         if (location != null) return location;
+        return insertCommunity(c, district, value, key);
+    }
+
+    static Location addNamesake(Connection c, Community other, District district, String raw) throws SQLException {
+        String key = HouseIndex.normalize(name(raw, true));
+        if (!key.equals(HouseIndex.normalize(other.name()))) throw new ApiError(409, "小区名称已变化，请重新选择");
+        var match = lookup(c, district, key, 0, false);
+        if (match == null || match.district().equals(district.name())) {
+            throw new ApiError(409, "该区县下已存在同名小区，请直接选择");
+        }
+        // 两个显示名都不能与已有的原名冲突，包括名称中本身含有连字符的旧记录。
+        for (String area : new String[]{district.name(), AddressBook.district(c, other.districtId()).name()}) {
+            if (lookup(c, district, key + "-" + HouseIndex.normalize(area), 0, false) != null) {
+                throw new ApiError(409, "带区县后缀的小区名称已存在，请直接选择");
+            }
+        }
+        return insertCommunity(c, district, other.name(), key);
+    }
+
+    private static Location insertCommunity(Connection c, District district, String value, String key) throws SQLException {
         try (var q = sql(c, """
                 INSERT INTO address_community(district_id,name,name_key) VALUES (?,?,?) RETURNING id
                 """, district.id(), value, key); var row = q.executeQuery()) {

@@ -10,9 +10,13 @@ namespace Qiju
     // WebView storage, the program directory, or the client's update cache.
     internal sealed class SavedLogin
     {
+        // Password policy belongs to the server. Bound the complete bridge message and DPAPI file
+        // independently, allowing for UTF-8 expansion and the protection envelope.
+        const int MaxRecordChars = 1024 * 1024;
+        const int MaxProtectedBytes = MaxRecordChars * 3 + 64 * 1024;
         readonly string path;
         readonly byte[] scope;
-        readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 2048, RecursionLimit = 3 };
+        readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = MaxRecordChars, RecursionLimit = 3 };
 
         internal SavedLogin(string root, Uri server, string id)
         {
@@ -33,7 +37,7 @@ namespace Qiju
         {
             var item = json.Deserialize<Entry>(text);
             if (item == null || item.kind != "house:remember" || item.phone == null || item.phone.Length != 11 ||
-                item.phone[0] != '1' || String.IsNullOrEmpty(item.password) || item.password.Length > 64) return null;
+                item.phone[0] != '1' || String.IsNullOrEmpty(item.password)) return null;
             foreach (char c in item.phone) if (c < '0' || c > '9') return null;
             return item;
         }
@@ -44,7 +48,7 @@ namespace Qiju
             try
             {
                 var file = new FileInfo(path);
-                if (!file.Exists || file.Length > 8192) return null;
+                if (!file.Exists || file.Length > MaxProtectedBytes) return null;
                 var bytes = ProtectedData.Unprotect(File.ReadAllBytes(path), scope, DataProtectionScope.CurrentUser);
                 try
                 {
@@ -59,13 +63,15 @@ namespace Qiju
         internal void Receive(string message)
         {
             if (message == "\"house:forget\"") { if (Directory.Exists(Path.GetDirectoryName(path))) File.Delete(path); return; }
-            if (message.Length > 2048 || !message.StartsWith("{\"kind\":\"house:remember\",", StringComparison.Ordinal)) return;
+            if (!message.StartsWith("{\"kind\":\"house:remember\",", StringComparison.Ordinal)) return;
+            if (message.Length > MaxRecordChars) throw new InvalidDataException("Saved login message too large.");
             var item = Parse(message);
             if (item == null) return;
             var bytes = Encoding.UTF8.GetBytes(json.Serialize(item));
             byte[] encrypted;
             try { encrypted = ProtectedData.Protect(bytes, scope, DataProtectionScope.CurrentUser); }
             finally { Array.Clear(bytes, 0, bytes.Length); }
+            if (encrypted.Length > MaxProtectedBytes) throw new InvalidDataException("Saved login file too large.");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var next = path + "." + Guid.NewGuid().ToString("N");
             try

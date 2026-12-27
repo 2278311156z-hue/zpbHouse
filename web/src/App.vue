@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref,onMounted,onBeforeUnmount,computed,watch} from 'vue'
 import {Download,ArrowUpCircle,House,ReceiptText,DatabaseBackup,MapPin,Users,ShieldCheck,ChevronDown,LogOut,KeyRound,Eye,EyeOff,LockKeyhole,Smartphone,UserRound,X,ArrowRight,RefreshCw} from '@lucide/vue'
-import {session,api,loadSession,toast,explain,banner,alertText,desktop,clientDownload,clientManagerRequested} from './api'
+import {session,api,loadSession,toast,explain,passwordHint,passwordError,banner,alertText,desktop,clientDownload,clientManagerRequested} from './api'
 import Connection from './Connection.vue'
 import Workspace from './Workspace.vue'
 import Admin from './Admin.vue'
@@ -98,7 +98,8 @@ async function start(){
 }
 async function submit(){
   if(busy.value)return
-  error.value=''
+  error.value=session.setup||isChange.value?passwordError(password.value):''
+  if(error.value)return
   if(session.setup&&password.value!==confirm.value){error.value='两次输入的密码不一致';return}
   busy.value=true
   try{
@@ -213,7 +214,7 @@ onBeforeUnmount(()=>{
           <label v-if="!isChange">手机号<span class="field"><Smartphone/><input type="tel" :readonly="busy" @input="editPhone" autocomplete="username" pattern="1[0-9]{10}" maxlength="11" v-model.trim="phone" placeholder="请输入 11 位手机号" required></span></label>
           <label v-else>原密码<span class="field"><KeyRound/><input type="password" v-model="old" placeholder="当前或临时密码" autocomplete="current-password" :readonly="busy" required></span></label>
           <label>{{isChange?'新密码':'密码'}}<span class="field"><LockKeyhole/>
-            <input v-model="password" :readonly="busy" :type="visible?'text':'password'" :autocomplete="isChange||session.setup?'new-password':'current-password'" :placeholder="isChange?'至少 6 个字符':session.setup?'至少 8 个字符':'请输入密码'" maxlength="64" required>
+            <input v-model="password" :readonly="busy" :type="visible?'text':'password'" :autocomplete="isChange||session.setup?'new-password':'current-password'" :placeholder="isChange||session.setup?passwordHint:'请输入密码'" required>
             <button type="button" class="icon" aria-label="显示或隐藏密码" @click="visible=!visible"><EyeOff v-if="visible"/><Eye v-else/></button>
           </span></label>
           <label v-if="memory&&!session.setup&&!isChange" class="remember" title="仅在自己使用的 Windows 账号上勾选，取消勾选会清除已保存的登录信息">

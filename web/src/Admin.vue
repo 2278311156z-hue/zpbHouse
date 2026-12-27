@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref,computed,onMounted,watch} from 'vue'
 import {X,UserRoundPlus,ShieldCheck,Copy,RefreshCw,Search,UserRoundCog} from '@lucide/vue'
-import {api,session,type User,toast,explain,dateText,loadSession} from './api'
+import {api,session,type User,toast,explain,passwordHint,passwordError,dateText,loadSession} from './api'
 import Modal from './Modal.vue'
 import Connection from './Connection.vue'
 import ClientTools from './ClientTools.vue'
@@ -43,7 +43,9 @@ function edit(user?:User){
 async function save(){
   const f=form.value
   if(!f||busy.value)return
-  formError.value='';busy.value=true
+  formError.value=f.id&&!f.password?'':passwordError(f.password)
+  if(formError.value)return
+  busy.value=true
   try{
     await api(f.id?'users/'+f.id:'users',f.id?'PUT':'POST',{name:f.name,phone:f.phone,admin:f.admin,enabled:f.enabled,password:f.password||undefined})
     toast(f.id?'用户信息已更新':'用户已添加')
@@ -69,7 +71,7 @@ onMounted(fetchData)
     <div class="lic-body">
       <section>
         <h3>服务器授权 ID</h3>
-        <p>将此 ID 发给服务商。所有连接到这台服务器的客户端共用一份授权。</p>
+        <p>将此 ID 发给服务商。{{session.demo?'':'同一台服务器重装软件后 ID 不变。'}}所有客户端共用一份授权。</p>
         <input ref="field" class="code" :value="info.licenseId||'暂无法读取 ID'" readonly @click="field?.select()">
         <button @click="copy" :disabled="!info.licenseId"><Copy/>复制授权 ID</button>
       </section>
@@ -102,7 +104,7 @@ onMounted(fetchData)
         <label>姓名<input v-model.trim="form.name" required maxlength="40" placeholder="输入真实姓名"></label>
         <label>手机号<input type="tel" v-model.trim="form.phone" pattern="1[0-9]{10}" maxlength="11" required placeholder="11 位手机号，作为登录账号"></label>
         <label>角色<select v-model="form.admin" :disabled="self"><option :value="false">员工</option><option :value="true">管理员</option></select></label>
-        <label v-if="!self">{{form.id?'重置密码（可选）':'临时密码（默认 123456，可修改）'}}<input type="password" v-model="form.password" autocomplete="new-password" minlength="6" maxlength="64" :required="!form.id" :placeholder="form.id?'留空则不更改':'至少 6 个字符'"></label>
+        <label v-if="!self">{{form.id?'重置密码（可选）':'临时密码（默认 123456，可修改）'}}<input type="password" v-model="form.password" autocomplete="new-password" :required="!form.id" :placeholder="form.id?'新密码'+passwordHint+'，留空则不更改':passwordHint"></label>
         <label v-if="form.id&&!self">状态<select v-model="form.enabled"><option :value="true">正常</option><option :value="false">停用</option></select></label>
         <div v-if="formError" class="error" role="alert">{{formError}}</div>
       </div>

@@ -2,11 +2,15 @@
 param(
     [Parameter(Mandatory=$true)][string]$Msi,
     [string]$Zip,
-    [string]$Wix
+    [string]$Wix,
+    [string]$ExpectedVersion
 )
 # Only inspect a locally built package. Do not install it, run custom actions or start a service.
 $ErrorActionPreference = 'Stop'
-if (!$Zip) { $Zip = Join-Path $PSScriptRoot '..\..\release\HouseServer-Windows-x64.zip' }
+if (!$Zip) {
+    $Zip = Join-Path $PSScriptRoot '..\..\.tools\msi-build\HouseServer-Windows-x64.zip'
+    if (!(Test-Path -LiteralPath $Zip)) { $Zip = Join-Path $PSScriptRoot '..\..\release\HouseServer-Windows-x64.zip' }
+}
 if (!$Wix) { $Wix = Join-Path $PSScriptRoot '..\..\.tools\wix314' }
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
 $Zip = (Resolve-Path -LiteralPath $Zip).Path
@@ -39,6 +43,9 @@ $db = [Microsoft.Deployment.WindowsInstaller.Database]::new($Msi,
 try {
     $props = @{}
     foreach ($row in Read-MsiTable Property) { $props[$row.Property] = $row.Value }
+    if ($ExpectedVersion -and $props.ProductVersion -ne $ExpectedVersion) {
+        throw "Expected internal version $ExpectedVersion, found $($props.ProductVersion)."
+    }
     $controls = @{}
     foreach ($row in Read-MsiTable Control) { $controls[$row.Dialog_ + '/' + $row.Control] = $row }
     if ($props.ProductLanguage -ne '2052' -or $props.ProductName -notlike '*栖居*' -or
@@ -79,8 +86,8 @@ try {
     foreach ($row in Read-MsiTable InstallExecuteSequence) { $sequence[$row.Action] = $row.Sequence }
     $upgrade = @(Read-MsiTable Upgrade | Where-Object UpgradeCode -eq $props.UpgradeCode)
     if ($props.UpgradeCode -ne '{14FE9063-B857-47BD-948E-A42CD7EC7D6C}' -or
-        !($upgrade | Where-Object ActionProperty -eq WIX_UPGRADE_DETECTED) -or
-        !($upgrade | Where-Object ActionProperty -eq WIX_DOWNGRADE_DETECTED) -or
+        !($upgrade | Where-Object { $_.ActionProperty -eq 'WIX_UPGRADE_DETECTED' -and $_.VersionMax -eq $props.ProductVersion }) -or
+        !($upgrade | Where-Object { $_.ActionProperty -eq 'WIX_DOWNGRADE_DETECTED' -and $_.VersionMin -eq $props.ProductVersion }) -or
         !($sequence.InstallInitialize -lt $sequence.RemoveExistingProducts -and
           $sequence.RemoveExistingProducts -lt $sequence.InstallFiles -and $sequence.StartServices -gt $sequence.InstallFiles)) {
         throw 'Missing upgrade detection or transactional replacement.'

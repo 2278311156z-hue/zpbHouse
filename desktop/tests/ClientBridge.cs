@@ -197,6 +197,7 @@ namespace Qiju
                     if (work.prompts != 2) throw new Exception("Unexpected duplicate prompt.");
                 }
                 var saved = new SavedLogin(Root, origin, new string('a',32));
+                const string longPassword = "('栖居'.repeat(4096)+String.fromCharCode(34,39,60,62,38,92))";
                 using (var first = new ClientBridge(origin))
                 {
                     first.Show();
@@ -221,9 +222,21 @@ namespace Qiju
                     await Task.Delay(400);
                     if (await view.ExecuteScriptAsync("window.filled?.phone==='18000000008'&&window.filled.password==='SampleOnly78'") != "true")
                         throw new Exception("Saved login not delivered");
+                    await view.ExecuteScriptAsync("chrome.webview.postMessage({kind:'house:remember',phone:'18000000008',password:" + longPassword + "})");
+                    await Wait(() => {
+                        string record = saved.Read();
+                        return record != null && record.Length > 8192;
+                    });
+                    second.Close();
+                }
+                using (var third = new ClientBridge(origin))
+                {
+                    third.Show();
+                    var view = (WebView2)third.Controls[0];
+                    await WaitUi(view, "window.filled?.phone==='18000000008' && window.filled.password===" + longPassword);
                     await view.ExecuteScriptAsync("chrome.webview.postMessage('house:forget')");
                     await Wait(() => saved.Read() == null);
-                    second.Close();
+                    third.Close();
                 }
                 fail = true;
                 using (var setup = new Connect(origin.AbsoluteUri, true, true))
@@ -240,7 +253,7 @@ namespace Qiju
                     work.Show();
                     await Wait(() => work.failures == 1 && work.ChangeServer && work.IsDisposed);
                 }
-                File.WriteAllText("result.txt", "OK: encrypted remember, isolation, reopen and forget, isolated setup, full layout, blocked popup/navigation, invalid messages, cancel retained unsaved input, switch, saved server unavailable, offline recovery.");
+                File.WriteAllText("result.txt", "OK: encrypted remember, isolation, long Unicode password, reopen and forget, isolated setup, full layout, blocked popup/navigation, invalid messages, cancel retained unsaved input, switch, saved server unavailable, offline recovery.");
             }
             catch (Exception ex)
             {

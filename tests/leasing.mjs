@@ -44,12 +44,12 @@ try{
   await click('租约与收租')
   const csrf=(await (await p.request.get(origin+'/api/session')).json()).csrf
   const response=await p.request.post(origin+'/api/houses',{headers:{'X-CSRF-TOKEN':csrf},data:{
-    district:'雁塔区',community:'青荷花园',building:'2',unit:'1',room:'801',floor:8,address:'长安路1号',bedrooms:2,area:80,
+    district:'莲湖区',community:'东金花园',building:'2',unit:'1',room:'801',floor:8,address:'长安路1号',bedrooms:2,area:80,
     rent:3200,owners:[{name:'周先生',phone:'18000000002'}]
   }})
   assert(response.ok())
   await click('新增租约')
-  await p.getByPlaceholder('输入小区或门牌，选择房源').fill('青荷花园')
+  await p.getByPlaceholder('输入小区或门牌，选择房源').fill('东金花园-莲湖区')
   await p.locator('.choices button').first().click()
   await fill('租客姓名','测试租客')
   await fill('租客电话','18000000008')
@@ -60,6 +60,11 @@ try{
   await snapshot('form')
   await click('确认签约')
   await text('租约详情')
+  await p.locator('.lease-details').getByText(/东金花园-莲湖区/).first().waitFor()
+  for(const [name,count] of [['东金花园-莲湖区',1],['东金花园-新城区',0]]){
+    const result=await p.request.get(origin+'/api/leases',{params:{q:name}})
+    assert.equal((await result.json()).items.length,count)
+  }
   await snapshot('bills')
   await click('登记收款')
   await fill('本次金额（元）','200')

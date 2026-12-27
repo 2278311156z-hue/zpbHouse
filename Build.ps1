@@ -5,7 +5,7 @@ param(
     [switch]$SkipInstall,
     [switch]$Offline,
     [switch]$WithInstaller,
-    [string]$InstallerVersion = '1.1.2',
+    [string]$InstallerVersion = '1.1.4',
     [switch]$PreviewOnly,
     [switch]$ReleaseOnly
 )
@@ -51,8 +51,8 @@ if (!$PreviewOnly) {
     if (Select-String -Path web/dist/assets/*.js -SimpleMatch 'House2027' -Quiet) { throw 'Preview login included in production.' }
     & $wrapper @mavenArgs -f server/pom.xml clean verify '-Dhouse.mode=prod' "-Dhouse.keys=$PublicKeyDir"
     if ($LASTEXITCODE) { throw 'Production server build or tests failed.' }
-    & "$PSScriptRoot\Package.ps1" -PublicKey $public
+    & "$PSScriptRoot\Package.ps1" -PublicKey $public -InstallerBuild:$WithInstaller
     if ($WithInstaller) {
-        & "$PSScriptRoot\installer\Build.ps1" -PublicKey $public -Version $InstallerVersion -Offline:$Offline
+        & "$PSScriptRoot\installer\Build.ps1" -PublicKey $public -Version $InstallerVersion -Offline:$Offline -ValidationZip "$PSScriptRoot\.tools\msi-build\HouseServer-Windows-x64.zip"
     }
 }

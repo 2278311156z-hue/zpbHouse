@@ -2,7 +2,8 @@
 param(
     [string]$PublicKey = (Join-Path $HOME '.zpb\issuer\main.pub.pem'),
     [ValidatePattern('^\d{1,3}\.\d{1,3}\.\d{1,5}$')]
-    [string]$Version = '1.1.2',
+    [string]$Version = '1.1.4',
+    [string]$ValidationZip,
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +26,35 @@ if ((Get-FileHash -LiteralPath $zip).Hash -ne '6AC824E1642D6F7277D0ED7EA09411A50
     throw "Wrong WiX 3.14.1 archive: $zip"
 }
 if (!(Test-Path -LiteralPath "$wix\light.exe")) { Expand-Archive -LiteralPath $zip -DestinationPath $wix -Force }
+
+# The public filename stays fixed. Windows Installer compares ProductVersion, not the filename.
+$output = Join-Path $root 'release\栖居管理系统-服务端安装包-1.1.1-x64.msi'
+Add-Type -Path (Join-Path $wix 'Microsoft.Deployment.WindowsInstaller.dll')
+function Get-QijuBuildVersion([version]$Minimum, [string[]]$Packages) {
+    # The last release before the fixed filename was 1.1.3. Never reuse its ProductCode.
+    $last = [version]'1.1.3'
+    foreach ($path in $Packages) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $db = [Microsoft.Deployment.WindowsInstaller.Database]::new($path,
+            [Microsoft.Deployment.WindowsInstaller.DatabaseOpenMode]::ReadOnly)
+        try {
+            if ($db.ExecutePropertyQuery('UpgradeCode') -ne '{14FE9063-B857-47BD-948E-A42CD7EC7D6C}') {
+                throw "Unexpected MSI product at $path"
+            }
+            $previous = [version]$db.ExecutePropertyQuery('ProductVersion')
+            if ($previous -gt $last) { $last = $previous }
+        } finally { $db.Dispose() }
+    }
+    if ($Minimum -le $last) {
+        $Minimum = [version]::new($last.Major, $last.Minor, ($last.Build + 1))
+    }
+    if ($Minimum.Major -gt 255 -or $Minimum.Minor -gt 255 -or $Minimum.Build -gt 65535) {
+        throw 'Specify a higher major or minor version within the MSI version limits.'
+    }
+    return $Minimum.ToString(3)
+}
+$Version = Get-QijuBuildVersion -Minimum $Version -Packages @($output, "$work\Qiju.msi")
+Write-Output "Building MSI ProductVersion $Version"
 
 # Consume the production allowlist, never a live installation or an entire release folder.
 $inventory = & "$root\Package.ps1" -PublicKey $PublicKey -GetInventory
@@ -73,16 +103,19 @@ foreach ($path in $inventory.Keys) {
 $null = $writer.AppendLine('</ComponentGroup></Fragment></Wix>')
 [IO.File]::WriteAllText("$work\Payload.wxs",$writer.ToString(),[Text.UTF8Encoding]::new($true))
 
-$output = Join-Path $root "release\栖居管理系统-服务端安装包-$Version-x64.msi"
 Push-Location -LiteralPath $work
 try {
     & "$wix\candle.exe" -nologo -arch x64 "-dWork=$work" "-dIcons=$icons" "-dClient=$client" "-dProductId=$productId" "-dVersion=$Version" "$PSScriptRoot\Product.wxs" "$PSScriptRoot\Wizard.wxs" Payload.wxs
     if ($LASTEXITCODE) { throw 'MSI source compilation failed.' }
     & "$wix\light.exe" -nologo -ext WixUIExtension -ext WixUtilExtension -cultures:zh-cn -loc "$PSScriptRoot\zh-cn.wxl" -cc "$work\cab" -reusecab -out Qiju.msi Product.wixobj Wizard.wixobj Payload.wixobj
     if ($LASTEXITCODE) { throw 'MSI link failed.' }
-    $portable = Join-Path $root 'release\HouseServer-Windows-x64.zip'
+    $portable = if ($ValidationZip) { $ValidationZip } else { Join-Path $root 'release\HouseServer-Windows-x64.zip' }
+    if (!$ValidationZip -and !(Test-Path -LiteralPath $portable)) {
+        $portable = Join-Path $work 'HouseServer-Windows-x64.zip'
+    }
+    if ($ValidationZip -and !(Test-Path -LiteralPath $ValidationZip)) { throw "Missing validation ZIP: $ValidationZip" }
     if (Test-Path -LiteralPath $portable) {
-        & "$PSScriptRoot\tests\Test-Installer.ps1" -Msi "$work\Qiju.msi" -Zip $portable -Wix $wix
+        & "$PSScriptRoot\tests\Test-Installer.ps1" -Msi "$work\Qiju.msi" -Zip $portable -Wix $wix -ExpectedVersion $Version
     }
     Copy-Item -LiteralPath "$work\Qiju.msi" -Destination $output -Force
     Copy-Item -LiteralPath "$PSScriptRoot\安装版使用说明.txt" -Destination (Join-Path $root 'release\栖居管理系统-安装版使用说明.txt') -Force
