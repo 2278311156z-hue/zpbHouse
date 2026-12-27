@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$LicenseRepo = (Join-Path (Split-Path -Parent $PSScriptRoot) 'zpbLicense'),
     [string]$PublicKeyDir = (Join-Path $HOME '.zpb\issuer'),
@@ -21,6 +21,9 @@ if (!$SkipInstall) {
     npm.cmd ci --prefix web --no-fund --no-audit
     if ($LASTEXITCODE) { throw 'Web dependencies failed.' }
 }
+npm.cmd --prefix web run lint
+if ($LASTEXITCODE) { throw 'Web lint or formatting failed.' }
+& "$PSScriptRoot\scripts\Format-CSharp.ps1" -IfAvailable
 & "$PSScriptRoot\desktop\Build.ps1"
 if (!(Test-Path .tools/runtime/bin/java.exe)) {
     New-Item -ItemType Directory -Path .tools -Force | Out-Null

@@ -18,3 +18,4 @@ release/
 *.db*
 *.user
 .DS_Store
+.openidea/

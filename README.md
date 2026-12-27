@@ -127,6 +127,8 @@ Windows x64 1.1 试用版，适合小团队在同一可信局域网中维护自�
 
 ## 工程与验证
 
+开发前查看[项目编码规范与检查命令](AGENTS.md)。构建先检查 ESLint、Prettier 和 TypeScript，Maven 的 `verify` 阶段包含 Spotless 和 Checkstyle。开发机安装 .NET SDK 8 或更高版本后，构建会调用 Roslyn 检查 C# 格式。也可单独运行 `.\scripts\Format-CSharp.ps1`，加 `-Fix` 可自动修复。未安装 SDK 时构建会提示并跳过该项。
+
 - `web/` 为 Vue 3 + TypeScript + Vite，`server/` 为 JDK 21 + Spring Boot + SQLite，`desktop/` 为 Windows 桌面进程控制与 WebView2 客户端。
 - 使用 Windows PowerShell 或 PowerShell 7，在本项目目录运行 `.\Build.ps1`。默认从同级 zpbLicense 读取 Maven Wrapper、JDK 21、Node 22 和 SDK。首次构建需要获取 npm、Maven、WebView2 SDK 依赖。发布公钥默认从当前账号的 `.zpb\issuer` 取得，可传 `-PublicKeyDir` 指定含 main.pub.pem 的目录。
 - 关闭本机演示及正在更新的程序后构建。已备好依赖可用 `.\Build.ps1 -SkipInstall -Offline`。可指定 `-ReleaseOnly` 或 `-PreviewOnly`。只输出到项目下的 `release` 目录。正式包由 Package.ps1 校验模式、公钥及前端入口后按文件清单压缩。
