@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.UserMapper">
+  <!-- 条件插入与返回主键合为一条语句，避免并发注册两个首位管理员。 -->
+  <select id="createAccount" resultType="java.lang.Long" affectData="true" flushCache="true">
+    INSERT INTO users(name, phone, password_hash, admin, created_at)
+    SELECT #{name}, #{phone}, #{digest}, #{admin}, #{createdAt}
+    <if test="initial">
+      WHERE NOT EXISTS (SELECT 1 FROM users)
+    </if>
+    ON CONFLICT(phone) DO NOTHING RETURNING id
+  </select>
+</mapper>

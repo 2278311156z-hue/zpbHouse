@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.LeasePaymentMapper">
+  <select id="forLease" resultType="io.zpb.house.dao.mapper.LeasePaymentMapper$Payment">
+    SELECT p.id, p.category, p.delta, p.paid_on, p.note, a.name AS operator, p.created_at,
+           v.name AS voided_by, COALESCE(p.voided_at, 0) AS voided_at, p.reason
+    FROM lease_payments p
+    JOIN users a ON a.id = p.operator_id
+    LEFT JOIN users v ON v.id = p.voided_by
+    WHERE p.lease_id = #{leaseId}
+    ORDER BY p.id DESC
+  </select>
+</mapper>

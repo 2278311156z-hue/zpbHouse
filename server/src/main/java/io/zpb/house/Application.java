@@ -1,5 +1,7 @@
 package io.zpb.house;
 
+import io.zpb.house.dao.Db;
+import io.zpb.house.network.Lan;
 import io.zpb.license.LicenseClient;
 import io.zpb.license.LicenseClients;
 import io.zpb.license.LicenseKeys;
@@ -18,7 +20,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 public class Application {
     // 发行模式只能由打包步骤决定，不能通过客户端请求或运行时参数切换。
-    static final boolean DEMO = readEdition();
+    public static final boolean DEMO = readEdition();
 
     private static boolean readEdition() {
         try {
@@ -59,12 +61,12 @@ public class Application {
     }
 
     @Bean
-    Lan lan() {
+    public Lan lan() {
         return DEMO ? Lan.loopback() : Lan.detect();
     }
 
     @Bean(destroyMethod = "close")
-    LicenseClient licenseClient(Db db) throws IOException {
+    public LicenseClient licenseClient(Db db) throws IOException {
         var pem = new ClassPathResource("license-keys/main.pub.pem");
         if (!pem.exists()) throw new IllegalStateException("缺少正式或演示公钥 main.pub.pem，请检查打包参数");
         var key = LicenseKeys.parsePem(pem.getContentAsString(StandardCharsets.US_ASCII));

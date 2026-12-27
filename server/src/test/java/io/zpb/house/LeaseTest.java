@@ -1,10 +1,23 @@
 package io.zpb.house;
 
-import static io.zpb.house.LeaseBook.today;
+import static io.zpb.house.service.LeaseService.today;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import io.zpb.house.controller.ApiErrors;
+import io.zpb.house.controller.LeaseController;
+import io.zpb.house.dao.Db;
+import io.zpb.house.exception.ApiError;
+import io.zpb.house.facade.LeaseFacade;
+import io.zpb.house.model.Actor;
+import io.zpb.house.model.HouseForm;
+import io.zpb.house.model.LeaseModels;
+import io.zpb.house.service.HouseHistory;
+import io.zpb.house.service.HouseService;
+import io.zpb.house.service.LeaseCommandService;
+import io.zpb.house.service.LeaseQueries;
+import io.zpb.house.service.LeaseService;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -28,8 +41,8 @@ final class LeaseTest {
     @TempDir
     Path temp;
 
-    private HouseStore store;
-    private LeaseApi api;
+    private HouseService store;
+    private LeaseController api;
     private Db db;
     private final JsonMapper mapper = JsonMapper.builder().build();
 
@@ -41,13 +54,17 @@ final class LeaseTest {
         return user;
     }
 
+    private static LeaseController controller(HouseService houses) {
+        return new LeaseController(new LeaseFacade(houses, new LeaseCommandService()), new LeaseQueries(houses));
+    }
+
     @BeforeEach
     void init() throws Exception {
         db = new Db(temp.toString());
         try (var c = db.open()) {
             for (int i = 1; i <= 2; i++) {
                 var actor = as(i);
-                HouseStore.update(
+                FixtureSql.update(
                         c,
                         "INSERT INTO users(id,name,phone,password_hash,admin,created_at) VALUES(?,?,?,?,?,?)",
                         i,
@@ -58,8 +75,8 @@ final class LeaseTest {
                         0);
             }
         }
-        store = new HouseStore(db);
-        api = new LeaseApi(store);
+        store = new HouseService(db);
+        api = controller(store);
         store.save(
                 null,
                 mapper.readValue(
@@ -75,8 +92,8 @@ final class LeaseTest {
         RequestContextHolder.resetRequestAttributes();
     }
 
-    LeaseApi.Sign sign(LocalDate start, LocalDate end) throws Exception {
-        return new LeaseApi.Sign(
+    LeaseModels.Sign sign(LocalDate start, LocalDate end) throws Exception {
+        return new LeaseModels.Sign(
                 1,
                 store.get(1).version(),
                 "林女士",
@@ -89,12 +106,12 @@ final class LeaseTest {
                 "");
     }
 
-    LeaseApi.Receipt money(long version, String type, String amount) {
-        return new LeaseApi.Receipt(version, type, new BigDecimal(amount), today().toString(), "");
+    LeaseModels.Receipt money(long version, String type, String amount) {
+        return new LeaseModels.Receipt(version, type, new BigDecimal(amount), today().toString(), "");
     }
 
-    LeaseApi.Edit edit(long version, LocalDate start, LocalDate end, String rent, String deposit, int cycle) {
-        return new LeaseApi.Edit(
+    LeaseModels.Edit edit(long version, LocalDate start, LocalDate end, String rent, String deposit, int cycle) {
+        return new LeaseModels.Edit(
                 version,
                 " 何先生 ",
                 "18000000002",
@@ -109,25 +126,25 @@ final class LeaseTest {
     @Test
     void anchoredMonthEndProrationAndFifoAreExact() {
         LocalDate start = LocalDate.parse("2024-01-31");
-        var bills = new ArrayList<LeaseBook.Bill>();
-        var balance = LeaseBook.balance(
+        var bills = new ArrayList<LeaseModels.Bill>();
+        var balance = LeaseService.balance(
                 start, LocalDate.parse("2024-04-09"), 1, 300001, 400001, LocalDate.parse("2024-03-31"), bills);
         assertEquals(
                 List.of(
-                        new LeaseBook.Bill("2024-01-31", "2024-02-28", 300001, 300001),
-                        new LeaseBook.Bill("2024-02-29", "2024-03-30", 300001, 100000),
-                        new LeaseBook.Bill("2024-03-31", "2024-04-09", 100000, 0)),
+                        new LeaseModels.Bill("2024-01-31", "2024-02-28", 300001, 300001),
+                        new LeaseModels.Bill("2024-02-29", "2024-03-30", 300001, 100000),
+                        new LeaseModels.Bill("2024-03-31", "2024-04-09", 100000, 0)),
                 bills);
         assertEquals(700002, balance.total());
         assertEquals(300001, balance.due());
         assertEquals(200001, balance.overdue());
-        var quarterly = LeaseBook.balance(start, start.plusYears(1).minusDays(1), 3, 300001, 0, start, null);
+        var quarterly = LeaseService.balance(start, start.plusYears(1).minusDays(1), 3, 300001, 0, start, null);
         assertEquals(300001 * 12, quarterly.total());
         assertEquals(900003, quarterly.due());
         assertEquals(0, quarterly.overdue());
         assertEquals(
                 700002,
-                LeaseBook.balance(start, start.plusDays(69), 6, 300001, 0, start, null)
+                LeaseService.balance(start, start.plusDays(69), 6, 300001, 0, start, null)
                         .total());
     }
 
@@ -143,11 +160,11 @@ final class LeaseTest {
         assertThrows(ApiError.class, () -> store.toggleDeleted(1, false));
         api.sign(sign(day.plusDays(6), day.plusDays(12)));
         assertEquals(2, api.page("测试", "即将到期", 1, 10).items().size());
-        api.checkout(1, new LeaseApi.Checkout(1, day.toString(), ""));
+        api.checkout(1, new LeaseModels.Checkout(1, day.toString(), ""));
         assertEquals("待入住", store.get(1).form().status());
         assertEquals(
                 0,
-                api.checkout(2, new LeaseApi.Checkout(1, day.toString(), "取消"))
+                api.checkout(2, new LeaseModels.Checkout(1, day.toString(), "取消"))
                         .lease()
                         .balance()
                         .total());
@@ -155,9 +172,9 @@ final class LeaseTest {
         api.sign(sign(day.plusDays(6), day.plusDays(12)));
         assertEquals("待入住", store.get(1).form().status());
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE leases SET start_date=? WHERE id=3", day.toString());
+            FixtureSql.update(c, "UPDATE leases SET start_date=? WHERE id=3", day.toString());
         }
-        assertEquals("在租", new HouseStore(db).get(1).form().status());
+        assertEquals("在租", new HouseService(db).get(1).form().status());
     }
 
     @Test
@@ -174,14 +191,14 @@ final class LeaseTest {
         assertEquals(0, api.page("", "已欠租", 1, 10).items().size());
         assertEquals(
                 403,
-                assertThrows(ApiError.class, () -> api.cancel(1, 3, new LeaseApi.VoidInput(4, "作废")))
+                assertThrows(ApiError.class, () -> api.cancel(1, 3, new LeaseModels.VoidInput(4, "作废")))
                         .http());
         as(1);
-        var reversed = api.cancel(1, 3, new LeaseApi.VoidInput(4, "测试"));
+        var reversed = api.cancel(1, 3, new LeaseModels.VoidInput(4, "测试"));
         assertEquals(200001, reversed.lease().balance().overdue());
         assertEquals("U1", reversed.payments().getFirst().voidedBy());
         as(2);
-        var ended = api.checkout(1, new LeaseApi.Checkout(5, day.toString(), "提前退租"));
+        var ended = api.checkout(1, new LeaseModels.Checkout(5, day.toString(), "提前退租"));
         assertEquals("待结算", ended.lease().state());
         assertThrows(ApiError.class, () -> store.toggleDeleted(1, false));
         api.receive(1, money(6, "退押金", "500"));
@@ -190,7 +207,7 @@ final class LeaseTest {
                 api.receive(1, money(7, "退租金", BigDecimal.valueOf(credit, 2).toPlainString()));
         assertEquals("已结束", settled.lease().state());
         as(1);
-        assertThrows(ApiError.class, () -> api.cancel(1, 1, new LeaseApi.VoidInput(8, "已退")));
+        assertThrows(ApiError.class, () -> api.cancel(1, 1, new LeaseModels.VoidInput(8, "已退")));
         assertEquals(8, api.detail(1).lease().version());
         store.toggleDeleted(1, false);
         assertEquals("已结束", api.detail(1).lease().state());
@@ -277,7 +294,7 @@ final class LeaseTest {
     void editExcludesSelfButChecksOccupiedDatesAndSynchronizesHouse() throws Exception {
         LocalDate day = today(), end = day.plusDays(9);
         api.sign(sign(day.minusDays(10), day.plusDays(7)));
-        api.checkout(1, new LeaseApi.Checkout(1, day.minusDays(1).toString(), ""));
+        api.checkout(1, new LeaseModels.Checkout(1, day.minusDays(1).toString(), ""));
         api.sign(sign(day, end));
         api.sign(sign(end.plusDays(1), end.plusDays(5)));
         assertEquals(
@@ -299,7 +316,7 @@ final class LeaseTest {
         LocalDate day = today(), end = day.plusMonths(3);
         api.sign(sign(day, end));
         api.receive(1, money(1, "租金", "3000"));
-        var closed = api.checkout(1, new LeaseApi.Checkout(2, day.toString(), ""));
+        var closed = api.checkout(1, new LeaseModels.Checkout(2, day.toString(), ""));
         assertTrue(closed.lease().refund() > 0);
         var house = store.get(1);
         var data = (tools.jackson.databind.node.ObjectNode) mapper.valueToTree(house.form());
@@ -361,15 +378,15 @@ final class LeaseTest {
                                 ApiError.class,
                                 () -> api.edit(2, edit(1, day.minusDays(3), day.minusDays(1), "2500", "0", 3)))
                         .http());
-        assertThrows(ApiError.class, () -> api.checkout(1, new LeaseApi.Checkout(4, day.toString(), "")));
-        api.checkout(2, new LeaseApi.Checkout(1, day.toString(), "取消续租"));
+        assertThrows(ApiError.class, () -> api.checkout(1, new LeaseModels.Checkout(4, day.toString(), "")));
+        api.checkout(2, new LeaseModels.Checkout(1, day.toString(), "取消续租"));
         assertTrue(api.detail(1).lease().expiring());
         assertEquals(0, api.detail(1).lease().renewalId());
         assertThrows(ApiError.class, () -> api.renew(2, edit(2, end.plusYears(2), end.plusYears(3), "2500", "0", 1)));
         api.renew(1, edit(5, end.plusDays(1), end.plusYears(1), "2500", "0", 3));
         assertEquals(3, api.detail(1).lease().renewalId());
         assertEquals(3, api.page("", "全部租约", 1, 10).items().size());
-        assertEquals(1, new LeaseApi(new HouseStore(db)).detail(3).lease().previousId());
+        assertEquals(1, controller(new HouseService(db)).detail(3).lease().previousId());
     }
 
     @Test
@@ -422,7 +439,7 @@ final class LeaseTest {
         assertEquals(3, refund.payments().size());
         assertEquals("在租", store.get(1).form().status());
         assertTrue(api.detail(2).payments().isEmpty());
-        api.checkout(2, new LeaseApi.Checkout(1, day.toString(), ""));
+        api.checkout(2, new LeaseModels.Checkout(1, day.toString(), ""));
         assertEquals("空置", store.get(1).form().status());
     }
 
@@ -437,7 +454,7 @@ final class LeaseTest {
                         .http());
         api.renew(1, edit(1, day.plusDays(1), day.plusDays(10), "2000", "0", 1));
         assertEquals("待入住", store.get(1).form().status());
-        api.checkout(3, new LeaseApi.Checkout(1, day.toString(), ""));
+        api.checkout(3, new LeaseModels.Checkout(1, day.toString(), ""));
         assertTrue(api.detail(1).lease().finished());
         assertEquals("待入住", store.get(1).form().status());
         assertEquals(0, api.detail(1).lease().renewalId());

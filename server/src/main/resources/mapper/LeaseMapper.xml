@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.LeaseMapper">
+  <!-- 有效续约使原约按原到期日自然结束。过期后才取消的续约不再重开原约。 -->
+  <sql id="renewed">
+    EXISTS (
+      SELECT 1 FROM lease_renewals lr
+      WHERE lr.previous_id = l.id AND (lr.cancelled_on IS NULL OR lr.cancelled_on &gt; l.end_date)
+    )
+  </sql>
+
+  <sql id="occupies">
+    l.checked_out IS NULL AND (l.end_date &gt;= #{day} OR NOT <include refid="renewed"/>)
+  </sql>
+
+  <select id="starting" resultType="java.lang.Long">
+    SELECT l.house_id
+    FROM leases l JOIN house_index i ON i.id = l.house_id
+    WHERE i.deleted = 0 AND <include refid="occupies"/>
+    GROUP BY l.house_id, i.status
+    HAVING (MIN(l.start_date) &lt;= #{day} AND i.status = '待入住')
+        OR (MIN(l.start_date) &gt; #{day} AND i.status = '在租')
+  </select>
+
+  <select id="earliestStart" resultType="java.lang.String">
+    SELECT MIN(l.start_date) FROM leases l
+    WHERE l.house_id = #{houseId} AND <include refid="occupies"/>
+  </select>
+
+  <!-- 与 LeaseRow 的构造参数一一对应。空汇总和不存在的前后租约沿用接口中的 0。 -->
+  <sql id="leaseProjection">
+    SELECT l.id, l.version, l.house_id,
+           json_extract(h.payload, '$.district') AS district,
+           json_extract(h.payload, '$.community') AS community,
+           json_extract(h.payload, '$.building') AS building,
+           json_extract(h.payload, '$.unit') AS unit,
+           json_extract(h.payload, '$.room') AS room,
+           l.tenant, l.phone, l.start_date, l.end_date, l.rent, l.deposit, l.cycle, l.notes,
+           u.name AS author, l.created_at, l.checked_out, a.name AS closer, l.closing_note,
+           COALESCE((SELECT SUM(delta) FROM lease_payments
+                     WHERE lease_id = l.id AND category = '租金' AND voided_by IS NULL), 0) AS received,
+           COALESCE((SELECT SUM(delta) FROM lease_payments
+                     WHERE lease_id = l.id AND category = '押金' AND voided_by IS NULL), 0) AS held,
+           COALESCE(src.previous_id, 0) AS previous_id,
+           COALESCE(dst.renewal_id, 0) AS renewal_id,
+           <include refid="renewed"/> AS renewed,
+           <include refid="io.zpb.house.dao.mapper.HouseMapper.sharedName"/>
+    FROM leases l
+    JOIN houses h ON h.id = l.house_id
+    JOIN users u ON u.id = l.creator_id
+    LEFT JOIN users a ON a.id = l.closed_by
+    LEFT JOIN lease_renewals src ON src.renewal_id = l.id
+    LEFT JOIN lease_renewals dst ON dst.previous_id = l.id AND dst.cancelled_on IS NULL
+  </sql>
+
+  <select id="forHouse" resultType="io.zpb.house.dao.entity.LeaseRow">
+    <include refid="leaseProjection"/>
+    WHERE l.house_id = #{houseId}
+  </select>
+
+  <select id="detail" resultType="io.zpb.house.dao.entity.LeaseRow">
+    <include refid="leaseProjection"/>
+    WHERE l.id = #{id}
+  </select>
+
+  <select id="search" resultType="io.zpb.house.dao.entity.LeaseRow">
+    <include refid="leaseProjection"/>
+    JOIN house_index i ON i.id = h.id
+    <if test="text != ''">
+      WHERE instr(i.keywords, #{text}) &gt; 0
+         OR instr(lower(l.tenant), #{text}) &gt; 0
+         OR instr(l.phone, #{text}) &gt; 0
+      <if test="qualified">
+         OR i.community_id IN (
+              SELECT a.id FROM address_community a JOIN address_district d ON d.id = a.district_id
+              WHERE a.name_key || '-' || d.name_key = #{text}
+         )
+      </if>
+    </if>
+    ORDER BY l.checked_out IS NOT NULL, l.end_date, l.id DESC
+  </select>
+
+  <!-- 已退租只占用实际租住日期。取消的预约不占用日期。 -->
+  <select id="findOverlap" resultType="io.zpb.house.dao.mapper.LeaseMapper$Period">
+    SELECT start_date AS start, COALESCE(checked_out, end_date) AS end
+    FROM leases
+    WHERE house_id = #{houseId} AND id &lt;&gt; #{except}
+      AND start_date &lt;= #{end} AND COALESCE(checked_out, end_date) &gt;= #{start}
+      AND (checked_out IS NULL OR checked_out &gt;= start_date)
+    LIMIT 1
+  </select>
+
+  <select id="matchesHouseVersion" resultType="java.lang.Boolean">
+    SELECT EXISTS(SELECT 1 FROM houses WHERE id = #{houseId} AND version = #{expected})
+  </select>
+
+  <select id="insertReturningId" affectData="true" flushCache="true" resultType="java.lang.Long">
+    INSERT INTO leases (house_id, tenant, phone, start_date, end_date, rent, deposit, cycle,
+                        notes, creator_id, created_at)
+    VALUES (#{houseId}, #{tenant}, #{phone}, #{startDate}, #{endDate}, #{rent}, #{deposit},
+            #{cycle}, #{notes}, #{creatorId}, #{createdAt})
+    RETURNING id
+  </select>
+</mapper>

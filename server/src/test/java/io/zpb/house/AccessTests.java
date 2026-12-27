@@ -8,6 +8,17 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import io.zpb.house.controller.AccountController;
+import io.zpb.house.dao.Db;
+import io.zpb.house.exception.ApiError;
+import io.zpb.house.model.AccountModels;
+import io.zpb.house.model.Actor;
+import io.zpb.house.network.HouseDiscovery;
+import io.zpb.house.network.Lan;
+import io.zpb.house.security.AccessGate;
+import io.zpb.house.service.AccountService;
+import io.zpb.house.service.ClientReleaseService;
+import io.zpb.house.service.HouseService;
 import io.zpb.license.LicenseClients;
 import io.zpb.license.LicenseStatus;
 import java.net.Inet4Address;
@@ -24,10 +35,12 @@ import org.springframework.mock.web.MockHttpSession;
 import tools.jackson.databind.json.JsonMapper;
 
 class AccessTests {
-    private static final Accounts.Form ADMIN = new Accounts.Form("杨", "13900001111", true, true, "Test-Adm1", null);
-    private static final Accounts.Form STAFF = new Accounts.Form("林", "13900002222", false, true, "Temp-Staff8", null);
+    private static final AccountModels.Form ADMIN =
+            new AccountModels.Form("杨", "13900001111", true, true, "Test-Adm1", null);
+    private static final AccountModels.Form STAFF =
+            new AccountModels.Form("林", "13900002222", false, true, "Temp-Staff8", null);
 
-    private static void assertLoginDenied(Accounts accounts, String phone, String password, String message) {
+    private static void assertLoginDenied(AccountService accounts, String phone, String password, String message) {
         var error = assertThrows(ApiError.class, () -> accounts.authenticate(phone, password));
         assertEquals(401, error.http());
         assertEquals(message, error.getMessage());
@@ -36,8 +49,8 @@ class AccessTests {
     @Test
     void accountsAndSessions(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
-        new HouseStore(db);
-        var accounts = new Accounts(db);
+        new HouseService(db);
+        var accounts = new AccountService(db);
         assertTrue(accounts.needsSetup());
         var admin = accounts.create(ADMIN, true);
         assertFalse(accounts.needsSetup());
@@ -59,7 +72,7 @@ class AccessTests {
         var changed = accounts.changePassword(user, STAFF.password(), "Test-Staff9");
         assertNull(accounts.resolve(user));
         assertFalse(accounts.resolve(changed).mustChange());
-        var disabled = new Accounts.Form(STAFF.name(), STAFF.phone(), false, false, null, admin.id());
+        var disabled = new AccountModels.Form(STAFF.name(), STAFF.phone(), false, false, null, admin.id());
         assertThrows(ApiError.class, () -> accounts.update(admin, admin.id(), disabled));
         accounts.update(admin, user.id(), disabled);
         assertNull(accounts.resolve(changed));
@@ -72,23 +85,26 @@ class AccessTests {
         assertThrows(
                 ApiError.class,
                 () -> accounts.update(
-                        changed, admin.id(), new Accounts.Form(ADMIN.name(), ADMIN.phone(), false, true, null, null)));
+                        changed,
+                        admin.id(),
+                        new AccountModels.Form(ADMIN.name(), ADMIN.phone(), false, true, null, null)));
         assertTrue(accounts.resolve(admin).admin());
     }
 
     @Test
     void defaultPasswordOnlyForAddedUsersAndChangesAreVoluntary(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
-        var accounts = new Accounts(db);
-        var unset = new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, null, null);
-        var sixDigits = new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, "123456", null);
+        var accounts = new AccountService(db);
+        var unset = new AccountModels.Form(STAFF.name(), STAFF.phone(), false, true, null, null);
+        var sixDigits = new AccountModels.Form(STAFF.name(), STAFF.phone(), false, true, "123456", null);
         assertThrows(ApiError.class, () -> accounts.create(unset, true));
-        var tooShort = new Accounts.Form(ADMIN.name(), ADMIN.phone(), true, true, "12345", null);
+        var tooShort = new AccountModels.Form(ADMIN.name(), ADMIN.phone(), true, true, "12345", null);
         assertEquals(
                 "密码至少 6 个字符",
                 assertThrows(ApiError.class, () -> accounts.create(tooShort, true))
                         .getMessage());
-        var admin = accounts.create(new Accounts.Form(ADMIN.name(), ADMIN.phone(), true, true, "123456", null), true);
+        var admin =
+                accounts.create(new AccountModels.Form(ADMIN.name(), ADMIN.phone(), true, true, "123456", null), true);
         assertEquals(admin, accounts.authenticate(ADMIN.phone(), "123456"));
         var initial = accounts.create(unset, false);
         assertEquals(initial, accounts.authenticate(STAFF.phone(), "123456"));
@@ -105,7 +121,7 @@ class AccessTests {
         accounts.update(admin, initial.id(), sixDigits);
         assertFalse(
                 accounts.resolve(accounts.authenticate(STAFF.phone(), "123456")).mustChange());
-        var extra = new Accounts.Form("新管理员", "13900003333", true, true, "", null);
+        var extra = new AccountModels.Form("新管理员", "13900003333", true, true, "", null);
         accounts.create(extra, false);
         assertTrue(
                 accounts.resolve(accounts.authenticate(extra.phone(), "123456")).admin());
@@ -114,19 +130,19 @@ class AccessTests {
     @Test
     void passwordLengthCountsCharactersAndPreservesLongValues(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
-        var accounts = new Accounts(db);
+        var accounts = new AccountService(db);
         var admin = accounts.create(ADMIN, true);
         String five = "🌟".repeat(5);
-        var shortForm = new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, five, null);
+        var shortForm = new AccountModels.Form(STAFF.name(), STAFF.phone(), false, true, five, null);
         assertThrows(ApiError.class, () -> accounts.create(shortForm, false));
-        var user =
-                accounts.create(new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, five + "星", null), false);
+        var user = accounts.create(
+                new AccountModels.Form(STAFF.name(), STAFF.phone(), false, true, five + "星", null), false);
         assertThrows(ApiError.class, () -> accounts.update(admin, user.id(), shortForm));
         assertEquals(user, accounts.authenticate(STAFF.phone(), five + "星"));
         String prefix = "中文".repeat(4096);
         accounts.update(
-                admin, user.id(), new Accounts.Form(STAFF.name(), STAFF.phone(), false, true, prefix + "甲", null));
-        var reopened = new Accounts(db);
+                admin, user.id(), new AccountModels.Form(STAFF.name(), STAFF.phone(), false, true, prefix + "甲", null));
+        var reopened = new AccountService(db);
         assertLoginDenied(reopened, STAFF.phone(), prefix + "乙", "手机号或密码错误");
         var ticket = reopened.authenticate(STAFF.phone(), prefix + "甲");
         var changed = reopened.changePassword(ticket, prefix + "甲", " 中文密码 ");
@@ -137,12 +153,12 @@ class AccessTests {
     @Test
     void existingBcryptPasswordsStillWorkAndCanBeChanged(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
-        var accounts = new Accounts(db);
+        var accounts = new AccountService(db);
         var admin = accounts.create(ADMIN, true);
         String legacy = "x".repeat(72);
         var bcrypt = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4);
         try (var conn = db.open()) {
-            HouseStore.update(conn, "UPDATE users SET password_hash=? WHERE id=?", bcrypt.encode(legacy), admin.id());
+            FixtureSql.update(conn, "UPDATE users SET password_hash=? WHERE id=?", bcrypt.encode(legacy), admin.id());
         }
         assertEquals(admin, accounts.authenticate(ADMIN.phone(), legacy));
         assertLoginDenied(accounts, ADMIN.phone(), legacy + "a", "手机号或密码错误");
@@ -154,10 +170,10 @@ class AccessTests {
     @Test
     void gateRequiresSessionLicenseAndRole(@TempDir Path root) throws Exception {
         var db = new Db(root.toString());
-        var accounts = new Accounts(db);
+        var accounts = new AccountService(db);
         var staff = accounts.create(STAFF, false);
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE users SET must_change=1 WHERE id=?", staff.id());
+            FixtureSql.update(c, "UPDATE users SET must_change=1 WHERE id=?", staff.id());
         }
         assertFalse(accounts.resolve(staff).mustChange());
         var session = new MockHttpSession();
@@ -169,8 +185,8 @@ class AccessTests {
         var dir = root.resolve("license");
         try (var license = LicenseClients.open("house-access-test", dir, trust)) {
             var discovery = new HouseDiscovery(db, Lan.loopback());
-            var api =
-                    new AccountApi(accounts, Lan.loopback(), license, discovery, new ClientRelease(db, "missing.zip"));
+            var api = new AccountController(
+                    accounts, Lan.loopback(), license, discovery, new ClientReleaseService(db, "missing.zip"));
             var state = api.session(new MockHttpServletRequest("GET", "/api/session"));
             var out = JsonMapper.builder().build().valueToTree(state);
             assertEquals("qiju-house", out.path("product").asString());

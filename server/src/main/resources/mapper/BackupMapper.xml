@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.BackupMapper">
+  <select id="hasAdmin" resultType="boolean">
+    SELECT EXISTS(SELECT 1 FROM users WHERE admin=1 AND enabled=1)
+  </select>
+  <select id="requiredTables" resultType="int">
+    SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
+    ('houses','house_history','house_photos','house_follows','address_community','leases','lease_payments')
+  </select>
+  <select id="photoKeys" resultType="string">SELECT storage_key FROM house_photos</select>
+</mapper>

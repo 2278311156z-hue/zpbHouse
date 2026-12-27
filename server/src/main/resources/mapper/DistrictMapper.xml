@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.DistrictMapper">
+  <select id="createDistrict" resultType="java.lang.Long" affectData="true" flushCache="true">
+    INSERT INTO address_district(name, name_key) VALUES(#{name}, #{key}) RETURNING id
+  </select>
+
+  <insert id="seedDistrict">
+    INSERT INTO address_district(name, name_key, builtin)
+    VALUES(#{name}, #{key}, 1)
+    ON CONFLICT(name_key) DO UPDATE SET builtin=1
+  </insert>
+</mapper>

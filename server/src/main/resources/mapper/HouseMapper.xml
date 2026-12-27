@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.HouseMapper">
+  <sql id="sharedName">
+    EXISTS(SELECT 1 FROM house_index hi JOIN address_community a ON a.id=hi.community_id
+           JOIN address_community b ON b.name_key=a.name_key AND b.id&lt;&gt;a.id
+           WHERE hi.id=h.id) AS shared_name
+  </sql>
+
+  <sql id="houseScope">
+    h.deleted=#{deleted}
+    <if test="ids != null">
+      AND h.id IN
+      <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </if>
+  </sql>
+
+  <select id="findHouses" resultType="io.zpb.house.dao.mapper.HouseMapper$HouseRow">
+    SELECT h.id,h.version,h.creator_id,u.name,h.created_at,h.updated_at,h.payload,<include refid="sharedName"/>
+    FROM houses h JOIN users u ON h.creator_id=u.id
+    WHERE <include refid="houseScope"/>
+    ORDER BY h.updated_at DESC,h.id DESC
+  </select>
+
+  <select id="findPhotos" resultType="io.zpb.house.dao.mapper.HouseMapper$PhotoRow">
+    SELECT p.house_id,p.id,p.category,p.cover,p.uploader_id
+    FROM house_photos p JOIN houses h ON h.id=p.house_id
+    WHERE p.removed_at IS NULL AND <include refid="houseScope"/>
+    ORDER BY p.house_id,p.position,p.id
+  </select>
+
+  <select id="findFollows" resultType="io.zpb.house.dao.mapper.HouseMapper$FollowRow">
+    SELECT f.house_id,f.id,f.author_id,a.name,f.created_at,f.method,f.subject,f.content,f.next_date,
+           f.assignee_id,u.name AS assignee,f.done
+    FROM houses h JOIN house_follows f ON
+    <choose>
+      <when test="latestOnly">
+        f.id=(SELECT id FROM house_follows WHERE house_id=h.id ORDER BY created_at DESC,id DESC LIMIT 1)
+      </when>
+      <otherwise>f.house_id=h.id</otherwise>
+    </choose>
+    JOIN users a ON a.id=f.author_id
+    LEFT JOIN users u ON u.id=f.assignee_id
+    WHERE <include refid="houseScope"/>
+    ORDER BY f.house_id,f.id DESC
+  </select>
+
+  <select id="create" resultType="long" affectData="true" flushCache="true">
+    INSERT INTO houses(address_key,payload,creator_id,created_at,updated_at)
+    VALUES(#{addressKey},#{payload},#{creatorId},#{now},#{now}) RETURNING id
+  </select>
+  <select id="findActive" resultType="io.zpb.house.dao.mapper.HouseMapper$Archive">
+    SELECT h.id,h.version,h.payload,i.community_id FROM houses h JOIN house_index i ON i.id=h.id
+    WHERE h.id=#{id} AND h.deleted=0
+  </select>
+  <select id="findCommunityBatch" resultType="io.zpb.house.dao.mapper.HouseMapper$Archive">
+    SELECT h.id,h.version,h.payload,i.community_id FROM house_index i JOIN houses h ON h.id=i.id
+    WHERE i.community_id=#{communityId} AND i.id&gt;#{afterId} ORDER BY i.id LIMIT 128
+  </select>
+  <select id="missingIndex" resultType="io.zpb.house.dao.mapper.HouseMapper$Archive">
+    SELECT h.id,h.version,h.payload,NULL AS community_id FROM houses h
+    WHERE h.id&gt;#{afterId} AND NOT EXISTS (SELECT 1 FROM house_index i WHERE i.id=h.id)
+    ORDER BY h.id LIMIT 256
+  </select>
+  <insert id="addIndex">
+    INSERT INTO house_index(id,deleted,updated_at,creator_id,status,district,community,
+                            orientation,decoration,bedrooms,area,rent,follow_at,keywords,community_id)
+    SELECT h.id,h.deleted,h.updated_at,h.creator_id,#{status},#{district},#{community},
+           #{orientation},#{decoration},#{bedrooms},#{area},#{rent},
+           coalesce((SELECT created_at FROM house_follows WHERE house_id=h.id
+                     ORDER BY created_at DESC,id DESC LIMIT 1),0),#{keywords},#{communityId}
+    FROM houses h WHERE h.id=#{id}
+  </insert>
+
+  <insert id="addEvent">
+    INSERT INTO house_history(house_id,actor_id,event,happened_at) VALUES(#{id},#{actor},#{event},#{now})
+  </insert>
+  <insert id="snapshot">
+    INSERT INTO house_history(house_id,actor_id,event,happened_at,previous_payload)
+    SELECT id,#{actor},#{event},#{now},payload FROM houses WHERE id=#{id}
+  </insert>
+  <update id="replace">
+    UPDATE houses SET payload=#{payload},address_key=#{addressKey},version=version+1,updated_at=#{now}
+    WHERE id=#{id} AND version=#{version}
+  </update>
+  <update id="toggleDeleted">
+    UPDATE houses SET deleted=1-deleted,version=version+1 WHERE id=#{id} AND deleted=#{restore}
+  </update>
+  <update id="reassign">
+    UPDATE house_follows SET assignee_id=#{toId} WHERE assignee_id=#{fromId} AND done=0
+  </update>
+  <insert id="addFollow">
+    INSERT INTO house_follows(house_id,author_id,created_at,method,subject,content,next_date,assignee_id)
+    VALUES(#{houseId},#{authorId},#{createdAt},#{method},#{subject},#{content},#{nextDate},#{assigneeId})
+  </insert>
+  <select id="findTask" resultType="io.zpb.house.dao.mapper.HouseMapper$Task">
+    SELECT f.house_id,f.done FROM house_follows f JOIN houses h ON f.house_id=h.id
+    WHERE f.id=#{followId} AND h.deleted=0 AND f.next_date&lt;&gt;''
+  </select>
+  <update id="finishTask">
+    UPDATE house_follows SET done=1 WHERE id=#{followId}
+  </update>
+</mapper>

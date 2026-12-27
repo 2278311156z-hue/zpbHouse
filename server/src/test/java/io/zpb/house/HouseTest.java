@@ -4,6 +4,22 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import io.zpb.house.controller.AddressController;
+import io.zpb.house.controller.ApiErrors;
+import io.zpb.house.controller.HouseController;
+import io.zpb.house.controller.HousePageController;
+import io.zpb.house.dao.Db;
+import io.zpb.house.exception.ApiError;
+import io.zpb.house.facade.AddressFacade;
+import io.zpb.house.model.Actor;
+import io.zpb.house.model.HouseForm;
+import io.zpb.house.model.Location;
+import io.zpb.house.model.SearchKey;
+import io.zpb.house.service.AddressService;
+import io.zpb.house.service.HouseAlbum;
+import io.zpb.house.service.HouseHistory;
+import io.zpb.house.service.HousePageService;
+import io.zpb.house.service.HouseService;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -43,7 +59,7 @@ final class HouseTest {
     Path dir;
 
     private HouseAlbum album;
-    private HouseStore store;
+    private HouseService store;
     private Db db;
 
     private Actor as(int id) {
@@ -60,7 +76,7 @@ final class HouseTest {
         try (var c = db.open()) {
             for (int id = 1; id <= 3; id++) {
                 var u = as(id);
-                HouseStore.update(
+                FixtureSql.update(
                         c,
                         "INSERT INTO users(id,name,phone,password_hash,admin,created_at) VALUES(?,?,?,?,?,?)",
                         id,
@@ -71,7 +87,7 @@ final class HouseTest {
                         0);
             }
         }
-        store = new HouseStore(db);
+        store = new HouseService(db);
         album = new HouseAlbum(store, db);
         as(2);
     }
@@ -84,11 +100,11 @@ final class HouseTest {
     @Test
     void legacyTemporaryPasswordDoesNotBlockPropertyWrites() throws Exception {
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE users SET must_change=1 WHERE id=2");
+            FixtureSql.update(c, "UPDATE users SET must_change=1 WHERE id=2");
         }
         store.save(null, form);
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE users SET enabled=0 WHERE id=2");
+            FixtureSql.update(c, "UPDATE users SET enabled=0 WHERE id=2");
         }
         assertEquals(
                 401, assertThrows(ApiError.class, () -> store.save(null, form)).http());
@@ -96,7 +112,7 @@ final class HouseTest {
 
     @Test
     void mvcRoundTripIncludesVersionAndAllContactsButIgnoresProtectedInput() throws Exception {
-        var mvc = MockMvcBuilders.standaloneSetup(new HouseApi(store, album))
+        var mvc = MockMvcBuilders.standaloneSetup(new HouseController(store, album))
                 .setControllerAdvice(new ApiErrors())
                 .build();
         var result = mvc.perform(post("/api/houses")
@@ -154,7 +170,7 @@ final class HouseTest {
                                 .replace("林女士", "林老师"),
                         HouseForm.class));
         store.tx(true, c -> {
-            for (int i = 0; i < 21; i++) HouseStore.event(c, 1, "添加跟进");
+            for (int i = 0; i < 21; i++) HouseService.event(c, 1, "添加跟进");
             return null;
         });
         as(2);
@@ -171,7 +187,7 @@ final class HouseTest {
                 List.of(new HouseHistory.Change("月租金（元）", "1222.1", "1500")),
                 first.items().getFirst().changes());
         store.tx(true, c -> {
-            HouseStore.event(c, 1, "上传照片");
+            HouseService.event(c, 1, "上传照片");
             return null;
         });
         var rest = history.history(1, first.items().getLast().id());
@@ -269,8 +285,8 @@ final class HouseTest {
     @Test
     void followsAreAppendOnlyAndTransferDoesNotChangeAuthorOrCreator() throws Exception {
         store.save(null, form);
-        var next = new HouseStore.FollowInput("电话", "回访", "次日确认", "2028-02-29", 2L);
-        var note = new HouseStore.FollowInput("面谈", "其他", "已沟通", "", null);
+        var next = new HouseService.FollowInput("电话", "回访", "次日确认", "2028-02-29", 2L);
+        var note = new HouseService.FollowInput("面谈", "其他", "已沟通", "", null);
         store.addFollow(1, next);
         as(3);
         store.addFollow(1, next);
@@ -281,11 +297,11 @@ final class HouseTest {
         store.toggleDeleted(1, false);
         assertThrows(ApiError.class, () -> store.finishFollow(2));
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE users SET enabled=0 WHERE id=2");
-            HouseStore.reassign(c, 2, 1);
+            FixtureSql.update(c, "UPDATE users SET enabled=0 WHERE id=2");
+            HouseService.reassign(c, 2, 1);
         }
         store.toggleDeleted(1, true);
-        var fresh = new HouseStore(db).get(1);
+        var fresh = new HouseService(db).get(1);
         assertEquals(2, fresh.creatorId());
         assertEquals(3, fresh.version());
         var notes = fresh.follows();
@@ -299,14 +315,15 @@ final class HouseTest {
                 400,
                 assertThrows(ApiError.class, () -> store.addFollow(1, next)).http());
         assertThrows(
-                ApiError.class, () -> store.addFollow(1, new HouseStore.FollowInput("", "", "无效日期", "2027-02-29", 1L)));
+                ApiError.class,
+                () -> store.addFollow(1, new HouseService.FollowInput("", "", "无效日期", "2027-02-29", 1L)));
         assertThrows(ApiError.class, () -> store.finishFollow(3));
     }
 
     @Test
     void photoValidationOrderingOwnershipAndRestore() throws Exception {
         store.save(null, form);
-        var pages = new HousePages(store);
+        var pages = new HousePageController(new HousePageService(store));
         var beforePhoto = pages.currentRevision();
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(900, 600, BufferedImage.TYPE_INT_ARGB), "png", bytes);
@@ -386,7 +403,7 @@ final class HouseTest {
 
     @Test
     void pageIsBoundedAndSearchUsesAllOwnersAndAddressAliases() throws Exception {
-        var pages = new HousePages(store);
+        var pages = new HousePageController(new HousePageService(store));
         assertEquals("FY000001", pages.page(Map.of()).nextCode());
         store.save(null, form);
         String second = JSON.replace("801室", "802室")
@@ -398,9 +415,9 @@ final class HouseTest {
                 .replace("\"bedrooms\":2", "\"bedrooms\":5");
         as(3);
         store.save(null, mapper.readValue(second, HouseForm.class));
-        store.addFollow(2, new HouseStore.FollowInput("电话", "房东", "较早记录", "", null));
-        store.addFollow(2, new HouseStore.FollowInput("面谈", "房东", "最新记录", "", null));
-        var mvc = MockMvcBuilders.standaloneSetup(new HouseApi(store, album), pages)
+        store.addFollow(2, new HouseService.FollowInput("电话", "房东", "较早记录", "", null));
+        store.addFollow(2, new HouseService.FollowInput("面谈", "房东", "最新记录", "", null));
+        var mvc = MockMvcBuilders.standaloneSetup(new HouseController(store, album), pages)
                 .setControllerAdvice(new ApiErrors())
                 .build();
         mvc.perform(get("/api/houses/page")
@@ -472,7 +489,7 @@ final class HouseTest {
         var data = mapper.writeValueAsString(legacy);
         try (var c = db.open()) {
             c.setAutoCommit(false);
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                 WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<513)
@@ -480,7 +497,7 @@ final class HouseTest {
                 SELECT 'legacy-' || i,?,2,1,i,4,i=1 FROM seq
                 """,
                     data);
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                 INSERT INTO house_follows(house_id,author_id,created_at,method,subject,content,next_date)
@@ -488,9 +505,9 @@ final class HouseTest {
                 """);
             c.commit();
         }
-        var fresh = new HouseStore(db);
-        var pages = new HousePages(fresh);
-        var community = new AddressApi(fresh)
+        var fresh = new HouseService(db);
+        var pages = new HousePageController(new HousePageService(fresh));
+        var community = new AddressController(new AddressFacade(fresh))
                 .directory().communities().stream()
                         .filter(a -> a.count() == 512)
                         .findFirst()
@@ -507,9 +524,13 @@ final class HouseTest {
         assertEquals(4, fresh.get(2).version());
         as(1);
         assertEquals(1, pages.page(Map.of("deleted", "true")).total());
-        assertEquals(512, new HousePages(new HouseStore(db)).page(Map.of()).total());
+        assertEquals(
+                512,
+                new HousePageController(new HousePageService(new HouseService(db)))
+                        .page(Map.of())
+                        .total());
         try (var c = db.open();
-                var q = HouseStore.sql(c, "SELECT count(*) FROM houses WHERE payload=?", data);
+                var q = FixtureSql.sql(c, "SELECT count(*) FROM houses WHERE payload=?", data);
                 var r = q.executeQuery()) {
             assertTrue(r.next());
             assertEquals(513, r.getLong(1));
@@ -518,7 +539,7 @@ final class HouseTest {
 
     @Test
     void directoryRestChecksPermissionsGlobalNamesAndPerUserDefaults() throws Exception {
-        var api = new AddressApi(store);
+        var api = new AddressController(new AddressFacade(store));
         var list = api.directory();
         var builtin = list.districts().stream()
                 .filter(d -> d.name().equals("雁塔区"))
@@ -544,10 +565,10 @@ final class HouseTest {
                 .orElseThrow();
         mvc.perform(delete(base + "/districts/" + district.id()).requestAttr(role, staff))
                 .andExpect(status().isForbidden());
-        var pref = new AddressApi.Entry(district.id(), null, null);
+        var pref = new AddressController.Entry(district.id(), null, null);
         assertEquals(
                 409,
-                assertThrows(ApiError.class, () -> api.addDistrict(new AddressApi.Entry(null, "测试 自建区", null)))
+                assertThrows(ApiError.class, () -> api.addDistrict(new AddressController.Entry(null, "测试 自建区", null)))
                         .http());
         assertEquals(
                 409,
@@ -594,10 +615,10 @@ final class HouseTest {
                         .http());
         assertEquals(
                 400,
-                assertThrows(ApiError.class, () -> api.choose(new AddressApi.Entry(999999L, null, null)))
+                assertThrows(ApiError.class, () -> api.choose(new AddressController.Entry(999999L, null, null)))
                         .http());
-        var conflict =
-                assertThrows(ApiError.class, () -> api.addCommunity(new AddressApi.Entry(builtin.id(), "望城a座", null)));
+        var conflict = assertThrows(
+                ApiError.class, () -> api.addCommunity(new AddressController.Entry(builtin.id(), "望城a座", null)));
         assertEquals(409, conflict.http());
         assertTrue(conflict.getMessage().contains(district.name()));
         mvc.perform(delete(path + "/" + added.id()).param("version", "9").requestAttr(role, admin))
@@ -606,8 +627,11 @@ final class HouseTest {
                 .andExpect(status().isOk());
         as(2);
         assertEquals(
-                district.id(), new AddressApi(new HouseStore(db)).directory().defaultDistrictId());
-        assertEquals(0, api.choose(new AddressApi.Entry(0L, null, null)).defaultDistrictId());
+                district.id(),
+                new AddressController(new AddressFacade(new HouseService(db)))
+                        .directory()
+                        .defaultDistrictId());
+        assertEquals(0, api.choose(new AddressController.Entry(0L, null, null)).defaultDistrictId());
         api.choose(pref);
         as(1);
         api.removeDistrict(district.id());
@@ -617,8 +641,8 @@ final class HouseTest {
 
     @Test
     void movingAddressUpdatesHomesAndTrashAtomicallyAndRejectsStaleWrites() throws Exception {
-        var api = new AddressApi(store);
-        var page = new HousePages(store);
+        var api = new AddressController(new AddressFacade(store));
+        var page = new HousePageController(new HousePageService(store));
         String sample = JSON.replace("青  禾苑", "专测新苑Ｂ座");
         var first = store.save(null, mapper.readValue(sample, HouseForm.class));
         var second =
@@ -633,14 +657,14 @@ final class HouseTest {
         assertEquals(1, info.count());
         assertEquals(0, info.archived());
         as(1);
-        var target = api.addDistrict(new AddressApi.Entry(null, "地址联动测试区", null));
-        var duplicate = new AddressApi.Entry(target.id(), "已存在小区", 1L);
+        var target = api.addDistrict(new AddressController.Entry(null, "地址联动测试区", null));
+        var duplicate = new AddressController.Entry(target.id(), "已存在小区", 1L);
         api.addCommunity(duplicate);
         assertEquals(
                 409,
                 assertThrows(ApiError.class, () -> api.change(info.id(), duplicate))
                         .http());
-        var clash = new AddressApi.Entry(info.districtId(), "已存在 小区", info.version());
+        var clash = new AddressController.Entry(info.districtId(), "已存在 小区", info.version());
         var conflict = assertThrows(ApiError.class, () -> api.change(info.id(), clash));
         assertEquals(409, conflict.http());
         assertTrue(conflict.getMessage().contains(target.name()));
@@ -648,7 +672,7 @@ final class HouseTest {
                 409,
                 assertThrows(ApiError.class, () -> api.removeCommunity(info.id(), null))
                         .http());
-        var change = new AddressApi.Entry(target.id(), "同步更名苑", 1L);
+        var change = new AddressController.Entry(target.id(), "同步更名苑", 1L);
         var before = page.currentRevision();
         var updated = api.change(info.id(), change);
         assertEquals(2, updated.version());
@@ -691,7 +715,7 @@ final class HouseTest {
                 assertThrows(ApiError.class, () -> api.removeCommunity(info.id(), null))
                         .http());
         try (var c = db.open();
-                var q = HouseStore.sql(
+                var q = FixtureSql.sql(
                         c,
                         """
                 SELECT count(*) FROM house_history WHERE event='修改小区地址' AND actor_id=1
@@ -705,7 +729,7 @@ final class HouseTest {
 
     @Test
     void sharedNamesKeepSeparateIdsAndAcceptOnlyTheirOwnDistrictSuffix() throws Exception {
-        var api = new AddressApi(store);
+        var api = new AddressController(new AddressFacade(store));
         var directory = api.directory();
         var rows = directory.communities().stream()
                 .filter(a -> a.name().equals("东金花园"))
@@ -717,14 +741,14 @@ final class HouseTest {
                     .findFirst()
                     .orElseThrow()
                     .name();
-            var input = form.locatedAt(new AddressBook.Location(0, district, "东金花园-" + district));
+            var input = form.locatedAt(new Location(0, district, "东金花园-" + district));
             var saved = store.save(null, input);
             assertTrue(saved.sharedName());
             assertEquals("东金花园", saved.form().community());
             assertEquals(district, saved.form().district());
         }
-        var fresh = new HouseStore(db);
-        var pages = new HousePages(fresh);
+        var fresh = new HouseService(db);
+        var pages = new HousePageController(new HousePageService(fresh));
         for (var row : rows) {
             var page = pages.page(Map.of("communityId", String.valueOf(row.id())));
             assertEquals(1, page.total());
@@ -734,11 +758,11 @@ final class HouseTest {
             assertEquals(1, match.total());
             assertEquals(house.id(), match.items().getFirst().id());
         }
-        var mismatch = form.locatedAt(new AddressBook.Location(0, "新城区", "东金花园-莲湖区"));
+        var mismatch = form.locatedAt(new Location(0, "新城区", "东金花园-莲湖区"));
         var conflict = assertThrows(ApiError.class, () -> fresh.save(null, mismatch));
         assertEquals(409, conflict.http());
         assertTrue(conflict.getMessage().contains("莲湖区"));
-        var third = form.locatedAt(new AddressBook.Location(0, "第三测试区", "东 金花园"));
+        var third = form.locatedAt(new Location(0, "第三测试区", "东 金花园"));
         assertEquals(
                 409, assertThrows(ApiError.class, () -> fresh.save(null, third)).http());
         assertEquals(directory.districts(), api.directory().districts());
@@ -747,14 +771,14 @@ final class HouseTest {
     @Test
     void explicitNamesakeOnlyAddsAnotherDistrictAndLeavesOriginalHomeInPlace() throws Exception {
         as(1);
-        var api = new AddressApi(store);
+        var api = new AddressController(new AddressFacade(store));
         var saved = store.save(null, form);
         var original = api.directory().communities().stream()
                 .filter(c -> c.count() == 1)
                 .findFirst()
                 .orElseThrow();
-        var second = api.addDistrict(new AddressApi.Entry(null, "测试-新区", null));
-        var entry = new AddressApi.Entry(second.id(), original.name(), original.version());
+        var second = api.addDistrict(new AddressController.Entry(null, "测试-新区", null));
+        var entry = new AddressController.Entry(second.id(), original.name(), original.version());
         assertEquals(
                 409, assertThrows(ApiError.class, () -> api.addCommunity(entry)).http());
         assertEquals(
@@ -762,7 +786,8 @@ final class HouseTest {
                 assertThrows(
                                 ApiError.class,
                                 () -> api.addNamesake(
-                                        original.id(), new AddressApi.Entry(second.id(), "不相干的小区", original.version())))
+                                        original.id(),
+                                        new AddressController.Entry(second.id(), "不相干的小区", original.version())))
                         .http());
         var namesake = api.addNamesake(original.id(), entry);
         assertNotEquals(original.id(), namesake.id());
@@ -782,9 +807,9 @@ final class HouseTest {
     void legacyBackfillKeepsSameNameInItsOriginalDistrict() throws Exception {
         var first = store.save(null, form);
         assertFalse(first.sharedName());
-        var legacy = form.locatedAt(new AddressBook.Location(0, "碑林区", "青禾苑")).validated();
+        var legacy = form.locatedAt(new Location(0, "碑林区", "青禾苑")).validated();
         try (var c = db.open()) {
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                     INSERT INTO houses(address_key,payload,creator_id,created_at,updated_at,version)
@@ -793,23 +818,23 @@ final class HouseTest {
                     mapper.writeValueAsString(legacy.addressKey()),
                     mapper.writeValueAsString(legacy));
         }
-        var upgraded = new HouseStore(db);
+        var upgraded = new HouseService(db);
         assertTrue(upgraded.get(first.id()).sharedName());
         assertEquals(legacy, upgraded.get(2).form());
         assertEquals(4, upgraded.get(2).version());
-        var rows = new AddressApi(upgraded)
+        var rows = new AddressController(new AddressFacade(upgraded))
                 .directory().communities().stream()
-                        .filter(a -> HouseIndex.normalize(a.name()).equals("青禾苑"))
+                        .filter(a -> SearchKey.normalize(a.name()).equals("青禾苑"))
                         .toList();
         assertEquals(2, rows.size());
-        var fresh = new HouseStore(db);
+        var fresh = new HouseService(db);
         var additional = mapper.readValue(JSON.replace("801室", "802室"), HouseForm.class);
         for (var district : List.of("雁塔区", "碑林区")) {
-            var saved = fresh.save(null, additional.locatedAt(new AddressBook.Location(0, district, "青禾苑")));
+            var saved = fresh.save(null, additional.locatedAt(new Location(0, district, "青禾苑")));
             assertEquals(district, saved.form().district());
             assertTrue(saved.sharedName());
         }
-        var pages = new HousePages(fresh);
+        var pages = new HousePageController(new HousePageService(fresh));
         for (var row : rows)
             assertEquals(
                     2,
@@ -818,11 +843,11 @@ final class HouseTest {
 
     @Test
     void concurrentAddressAddsAcrossDistrictsHaveOnlyOneWinner() throws Exception {
-        var api = new AddressApi(store);
+        var api = new AddressController(new AddressFacade(store));
         var districts = api.directory().districts();
         var entries = List.of(
-                new AddressApi.Entry(districts.get(0).id(), "地址并发Ａ苑", null),
-                new AddressApi.Entry(districts.get(1).id(), "地 址并发a苑", null));
+                new AddressController.Entry(districts.get(0).id(), "地址并发Ａ苑", null),
+                new AddressController.Entry(districts.get(1).id(), "地 址并发a苑", null));
         var gate = new CyclicBarrier(2);
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
             var futures = entries.stream()
@@ -846,7 +871,7 @@ final class HouseTest {
 
     @Test
     void startupAddsMissingWeiyangCommunitiesAndKeepsManualEntries() throws Exception {
-        var api = new AddressApi(store);
+        var api = new AddressController(new AddressFacade(store));
         var original = api.directory();
         long district = original.districts().stream()
                 .filter(d -> d.name().equals("未央区"))
@@ -855,22 +880,22 @@ final class HouseTest {
                 .id();
         // 在临时库中重现旧版清单尚未收录这两个小区、用户已自行录入其中一个的情况。
         store.tx(true, c -> {
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                     DELETE FROM address_community WHERE district_id=? AND name_key IN ('利君未来城','浩华北郡')
                     """,
                     district);
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                     DELETE FROM address_seed WHERE district_key='未央区' AND community_key IN ('利君未来城','浩华北郡')
                     """);
-            HouseStore.update(c, "UPDATE address_source SET checksum=-1");
+            FixtureSql.update(c, "UPDATE address_source SET checksum=-1");
             return null;
         });
-        var manual = api.addCommunity(new AddressApi.Entry(district, "浩华 北郡", null));
-        var upgraded = new AddressApi(new HouseStore(db)).directory();
+        var manual = api.addCommunity(new AddressController.Entry(district, "浩华 北郡", null));
+        var upgraded = new AddressController(new AddressFacade(new HouseService(db))).directory();
         var rows = upgraded.communities().stream()
                 .filter(a -> a.districtId() == district)
                 .toList();
@@ -880,19 +905,19 @@ final class HouseTest {
         assertEquals(
                 List.of(manual),
                 rows.stream()
-                        .filter(a -> HouseIndex.normalize(a.name()).equals("浩华北郡"))
+                        .filter(a -> SearchKey.normalize(a.name()).equals("浩华北郡"))
                         .toList());
         assertEquals(original.communities().size(), upgraded.communities().size());
-        assertEquals(upgraded, new AddressApi(new HouseStore(db)).directory());
+        assertEquals(upgraded, new AddressController(new AddressFacade(new HouseService(db))).directory());
     }
 
     @Test
     void seedUpdatesOnlyNewNamesAndKeepsAdminChanges() throws Exception {
         as(1);
-        var api = new AddressApi(store);
+        var api = new AddressController(new AddressFacade(store));
         String data = "独立清单区\t北苑\n独立清单区\t北 苑\n独立清单区\t南苑\n";
         store.tx(true, c -> {
-            AddressBook.importSeed(c, data.getBytes(StandardCharsets.UTF_8));
+            AddressService.importSeed(c, data.getBytes(StandardCharsets.UTF_8));
             return null;
         });
         var directory = api.directory();
@@ -904,33 +929,33 @@ final class HouseTest {
                 .filter(a -> a.districtId() == district.id())
                 .toList();
         assertEquals(2, rows.size());
-        assertTrue(rows.stream().allMatch(AddressBook.Community::builtin));
-        api.change(rows.getFirst().id(), new AddressApi.Entry(district.id(), "北苑新村", 1L));
+        assertTrue(rows.stream().allMatch(AddressService.Community::builtin));
+        api.change(rows.getFirst().id(), new AddressController.Entry(district.id(), "北苑新村", 1L));
         api.removeCommunity(rows.getLast().id(), 1L);
-        var manual = api.addCommunity(new AddressApi.Entry(district.id(), "手录小区", null));
+        var manual = api.addCommunity(new AddressController.Entry(district.id(), "手录小区", null));
         String additions = "独立清单区\t西苑\n另一区\t北苑新村\n另一区\t手录 小区\n";
         store.tx(true, c -> {
-            AddressBook.importSeed(c, (data + additions).getBytes(StandardCharsets.UTF_8));
+            AddressService.importSeed(c, (data + additions).getBytes(StandardCharsets.UTF_8));
             return null;
         });
-        var fresh = new AddressApi(new HouseStore(db)).directory();
+        var fresh = new AddressController(new AddressFacade(new HouseService(db))).directory();
         assertEquals(
                 List.of("北苑新村", manual.name(), "西苑"),
                 fresh.communities().stream()
                         .filter(a -> a.districtId() == district.id())
-                        .map(AddressBook.Community::name)
+                        .map(AddressService.Community::name)
                         .toList());
         assertEquals(
                 2,
                 fresh.communities().stream()
-                        .filter(a -> List.of("北苑新村", "手录小区").contains(HouseIndex.normalize(a.name())))
+                        .filter(a -> List.of("北苑新村", "手录小区").contains(SearchKey.normalize(a.name())))
                         .count());
     }
 
     @Test
     void conflictingSecondHomeRollsBackFirstHomeHistoryAndDictionary() throws Exception {
         as(1);
-        var api = new AddressApi(store);
+        var api = new AddressController(new AddressFacade(store));
         String home = JSON.replace("青  禾苑", "冲突回滚小区");
         var one = store.save(null, mapper.readValue(home, HouseForm.class));
         var two = store.save(null, mapper.readValue(home.replace("801", "802"), HouseForm.class));
@@ -943,15 +968,15 @@ final class HouseTest {
         var conflict = mapper.readValue(home.replace("801", "802").replace("冲突回滚小区", "冲突目标小区"), HouseForm.class)
                 .validated();
         try (var c = db.open()) {
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     "UPDATE houses SET address_key=? WHERE id=?",
                     mapper.writeValueAsString(conflict.addressKey()),
                     occupied.id());
         }
-        var pages = new HousePages(store);
+        var pages = new HousePageController(new HousePageService(store));
         var before = pages.currentRevision();
-        var target = new AddressApi.Entry(old.districtId(), "冲突目标小区", old.version());
+        var target = new AddressController.Entry(old.districtId(), "冲突目标小区", old.version());
         assertEquals(
                 409,
                 assertThrows(ApiError.class, () -> api.change(old.id(), target)).http());
@@ -969,7 +994,7 @@ final class HouseTest {
 
     @Test
     void pollingChangesOnCommittedEditsAndTracksRestoresAndPeople() throws Exception {
-        var pages = new HousePages(store);
+        var pages = new HousePageController(new HousePageService(store));
         var empty = pages.currentRevision();
         var saved = store.save(null, form);
         var afterCreate = pages.currentRevision();
@@ -989,7 +1014,7 @@ final class HouseTest {
         assertEquals(List.of("复兴里"), pages.options(false).communities());
         var afterEdit = pages.currentRevision();
         assertNotEquals(afterCreate, afterEdit);
-        store.addFollow(1, new HouseStore.FollowInput("电话", "回访", "沟通", "", null));
+        store.addFollow(1, new HouseService.FollowInput("电话", "回访", "沟通", "", null));
         var followed = pages.currentRevision();
         assertNotEquals(afterEdit, followed);
         store.toggleDeleted(1, false);
@@ -1003,7 +1028,7 @@ final class HouseTest {
         assertNotEquals(deleted, pages.currentRevision());
         var restored = pages.currentRevision();
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE users SET name='新名称' WHERE id=2");
+            FixtureSql.update(c, "UPDATE users SET name='新名称' WHERE id=2");
         }
         var page = pages.page(Map.of());
         assertNotEquals(restored.revision(), page.revision());

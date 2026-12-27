@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.HouseHistoryMapper">
+  <!-- 下一次修改前的快照即本次修改后的值，末次取当前值。照片和跟进无历史快照。 -->
+  <select id="page" resultType="io.zpb.house.dao.mapper.HouseHistoryMapper$Snapshot">
+    SELECT e.id, u.name AS actor, e.event, e.happened_at,
+           e.previous_payload AS before,
+           CASE WHEN e.previous_payload IS NOT NULL THEN COALESCE(
+             (SELECT n.previous_payload FROM house_history n
+              WHERE n.house_id = e.house_id AND n.id &gt; e.id AND n.previous_payload IS NOT NULL
+              ORDER BY n.id LIMIT 1),
+             (SELECT payload FROM houses WHERE id = e.house_id)
+           ) END AS after
+    FROM house_history e JOIN users u ON u.id = e.actor_id
+    WHERE e.house_id = #{houseId} AND e.id &lt; #{before}
+    ORDER BY e.id DESC LIMIT #{limit}
+  </select>
+</mapper>

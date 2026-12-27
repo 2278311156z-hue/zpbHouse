@@ -4,6 +4,21 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import io.zpb.house.controller.AddressController;
+import io.zpb.house.controller.ApiErrors;
+import io.zpb.house.controller.ExcelController;
+import io.zpb.house.dao.Db;
+import io.zpb.house.exception.ApiError;
+import io.zpb.house.facade.AddressFacade;
+import io.zpb.house.facade.ExcelFacade;
+import io.zpb.house.model.Actor;
+import io.zpb.house.model.HouseForm;
+import io.zpb.house.model.Location;
+import io.zpb.house.service.HousePageService;
+import io.zpb.house.service.HouseService;
+import io.zpb.house.service.excel.ExcelImportService;
+import io.zpb.house.service.excel.ExcelReader;
+import io.zpb.house.service.excel.ExcelWriter;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -31,8 +46,8 @@ class ExcelTest {
     Path directory;
 
     private Db db;
-    private HouseStore store;
-    private ExcelApi api;
+    private HouseService store;
+    private ExcelController api;
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     private Actor as(boolean admin) {
@@ -47,7 +62,7 @@ class ExcelTest {
     void setup() throws Exception {
         db = new Db(directory.toString());
         try (var c = db.open()) {
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                     INSERT INTO users(id,name,phone,password_hash,admin,created_at)
@@ -55,8 +70,8 @@ class ExcelTest {
                     """);
         }
         as(true);
-        store = new HouseStore(db);
-        api = new ExcelApi(store);
+        store = new HouseService(db);
+        api = new ExcelController(new ExcelFacade(new HousePageService(store), new ExcelImportService(store)));
     }
 
     @AfterEach
@@ -113,8 +128,8 @@ class ExcelTest {
 
     @Test
     void importChecksCrossDistrictNamesBothWithinPreviewAndAgainOnConfirmation() throws Exception {
-        var other = form(102).locatedAt(new AddressBook.Location(0, "另一区", "测 试花园"));
-        var shared = form(103).locatedAt(new AddressBook.Location(0, "莲湖区", "东金花园-莲湖区"));
+        var other = form(102).locatedAt(new Location(0, "另一区", "测 试花园"));
+        var shared = form(103).locatedAt(new Location(0, "莲湖区", "东金花园-莲湖区"));
         var upload = file(ExcelWriter.write(List.of(form(101), other, shared)));
         var preview = api.preview(upload);
         assertEquals(List.of(2, 4), preview.accepted());
@@ -132,7 +147,7 @@ class ExcelTest {
         assertTrue(imported.sharedName());
         assertEquals("东金花园", imported.form().community());
         assertEquals("莲湖区", imported.form().district());
-        assertTrue(new AddressApi(store)
+        assertTrue(new AddressController(new AddressFacade(store))
                 .directory().districts().stream().noneMatch(d -> d.name().equals("测试区")));
     }
 

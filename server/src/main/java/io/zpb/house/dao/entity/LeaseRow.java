@@ -1,0 +1,31 @@
+package io.zpb.house.dao.entity;
+
+/** 同一查询时点的租约、房源、续租关系和未作废收款汇总。金额单位为分。 */
+public record LeaseRow(
+        long id,
+        long version,
+        long houseId,
+        String district,
+        String community,
+        String building,
+        String unit,
+        String room,
+        String tenant,
+        String phone,
+        String startDate,
+        String endDate,
+        long rent,
+        long deposit,
+        int cycle,
+        String notes,
+        String author,
+        long createdAt,
+        String checkedOut,
+        String closer,
+        String closingNote,
+        long received,
+        long held,
+        long previousId,
+        long renewalId,
+        boolean renewed,
+        boolean sharedName) {}

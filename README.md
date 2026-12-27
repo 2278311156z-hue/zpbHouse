@@ -127,9 +127,11 @@ Windows x64 1.1 试用版，适合小团队在同一可信局域网中维护自�
 
 ## 工程与验证
 
+后端入口位于 `server/src/main/java/io/zpb/house`。按 `controller`、`facade`、`service`、`dao` 分包，跨层数据结构放在 `model`。单表操作优先使用 Lambda，复杂查询见 [Mapper XML](server/src/main/resources/mapper)，建表及升级脚本见 [schema](server/src/main/resources/schema)。
+
 开发前查看[项目编码规范与检查命令](AGENTS.md)。构建先检查 ESLint、Prettier 和 TypeScript，Maven 的 `verify` 阶段包含 Spotless 和 Checkstyle。开发机安装 .NET SDK 8 或更高版本后，构建会调用 Roslyn 检查 C# 格式。也可单独运行 `.\scripts\Format-CSharp.ps1`，加 `-Fix` 可自动修复。未安装 SDK 时构建会提示并跳过该项。
 
-- `web/` 为 Vue 3 + TypeScript + Vite，`server/` 为 JDK 21 + Spring Boot + SQLite，`desktop/` 为 Windows 桌面进程控制与 WebView2 客户端。
+- `web/` 为 Vue 3 + TypeScript + Vite，`server/` 为 JDK 21 + Spring Boot + MyBatis-Plus + SQLite，`desktop/` 为 Windows 桌面进程控制与 WebView2 客户端。
 - 使用 Windows PowerShell 或 PowerShell 7，在本项目目录运行 `.\Build.ps1`。默认从同级 zpbLicense 读取 Maven Wrapper、JDK 21、Node 22 和 SDK。首次构建需要获取 npm、Maven、WebView2 SDK 依赖。发布公钥默认从当前账号的 `.zpb\issuer` 取得，可传 `-PublicKeyDir` 指定含 main.pub.pem 的目录。
 - 关闭本机演示及正在更新的程序后构建。已备好依赖可用 `.\Build.ps1 -SkipInstall -Offline`。可指定 `-ReleaseOnly` 或 `-PreviewOnly`。只输出到项目下的 `release` 目录。正式包由 Package.ps1 校验模式、公钥及前端入口后按文件清单压缩。
 - 本机使用 Node 22、Edge 和同级 zpbLicense/e2e 中的 playwright-core 执行 `node tests/workflow.mjs` 和 `node tests/workflow.mjs --production`。每次测试使用独立数据目录和临时端口。运行 `node tests/recovery.mjs` 验证临时服务重启后恢复租约、收款、图片及权限。运行 `node tests/leasing.mjs` 验证签约、编辑、收退、作废和结算流程。使用 `node tests/workflow.mjs --idle --xlsx` 还可检查页面空闲、断网重试、模板回存和预检导入，后者需要 Python 与 openpyxl。启动本机演示后单独运行 `desktop/tests/Test-IdleView.ps1`，可对隔离的 WebView2 视图采样约 37 秒。该测试只比较页面渲染帧，无法覆盖 Windows 桌面合成和显示器。使用 `desktop/tests/Test-Icons.ps1 -CheckBinaries` 检查两个程序的图标。默认的业务测试覆盖两种角色，`--production` 验证正式包初始化、未激活访问限制及本机内网 IP 路径。实际跨电脑连接及客户现场防火墙仍需在对应网络验证。

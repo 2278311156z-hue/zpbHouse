@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.HousePageMapper">
+  <select id="revision" resultType="long">SELECT value FROM house_revision WHERE id=1</select>
+  <select id="lastId" resultType="long">SELECT seq FROM sqlite_sequence WHERE name='houses'</select>
+  <sql id="optionName">
+    <choose>
+      <when test="field == 'district'">district</when>
+      <when test="field == 'community'">community</when>
+      <when test="field == 'orientation'">orientation</when>
+      <otherwise>decoration</otherwise>
+    </choose>
+  </sql>
+  <select id="choices" resultType="string">
+    SELECT DISTINCT <include refid="optionName"/> FROM house_index
+    WHERE deleted=#{deleted} AND <include refid="optionName"/>&lt;&gt;'' ORDER BY 1
+  </select>
+
+  <!-- 统计忽略当前状态标签，列表和导出复用其余筛选条件。 -->
+  <sql id="scope">
+    FROM house_index i WHERE i.deleted=#{filter.deleted}
+    <if test="filter.search != ''">
+      AND (instr(i.keywords,#{filter.search})&gt;0
+      <if test="filter.qualified">
+        OR i.community_id IN (
+          SELECT a.id FROM address_community a JOIN address_district d ON d.id=a.district_id
+          WHERE a.name_key||'-'||d.name_key=#{filter.search}
+        )
+      </if>
+      )
+    </if>
+    <if test="filter.district != ''">AND i.district=#{filter.district}</if>
+    <if test="filter.communityId > 0">AND i.community_id=#{filter.communityId}</if>
+    <if test="filter.direction != ''">AND i.orientation=#{filter.direction}</if>
+    <if test="filter.decor != ''">AND i.decoration=#{filter.decor}</if>
+    <if test="filter.owner > 0">AND i.creator_id=#{filter.owner}</if>
+    <choose>
+      <when test="filter.rooms == 4">AND i.bedrooms&gt;=4</when>
+      <when test="filter.rooms > 0">AND i.bedrooms=#{filter.rooms}</when>
+    </choose>
+    <choose>
+      <when test="filter.price == '0-1500'">AND i.rent&gt;0 AND i.rent&lt;1500</when>
+      <when test="filter.price == '1500-2500'">AND i.rent&gt;=1500 AND i.rent&lt;2500</when>
+      <when test="filter.price == '2500-4000'">AND i.rent&gt;=2500 AND i.rent&lt;4000</when>
+      <when test="filter.price == '4000-0'">AND i.rent&gt;=4000</when>
+    </choose>
+    <if test="filter.minArea != null">AND i.area&gt;=#{filter.minArea}</if>
+    <if test="filter.maxArea != null">AND i.area&lt;=#{filter.maxArea}</if>
+    <if test="filter.photo != ''">
+      AND <if test="filter.photo == '无图'">NOT</if>
+      EXISTS (SELECT 1 FROM house_photos p WHERE p.house_id=i.id AND p.removed_at IS NULL)
+    </if>
+  </sql>
+  <sql id="ordered">
+    <include refid="scope"/>
+    <if test="filter.status != ''">AND i.status=#{filter.status}</if>
+    ORDER BY
+    <choose>
+      <when test="filter.sort == 'rent'">i.rent</when>
+      <when test="filter.sort == 'area'">i.area</when>
+      <when test="filter.sort == 'follow'">i.follow_at</when>
+      <otherwise>i.updated_at</otherwise>
+    </choose>
+    <choose><when test="filter.asc">ASC</when><otherwise>DESC</otherwise></choose>,i.id DESC
+  </sql>
+  <select id="statusCounts" resultType="io.zpb.house.dao.mapper.HousePageMapper$StatusCount">
+    SELECT i.status,count(*) AS total <include refid="scope"/> GROUP BY i.status
+  </select>
+  <select id="ids" resultType="long">
+    SELECT i.id <include refid="ordered"/> LIMIT #{filter.size} OFFSET #{offset}
+  </select>
+  <select id="exportBatch" resultType="string">
+    SELECT (SELECT h.payload FROM houses h WHERE h.id=i.id)
+    <include refid="ordered"/> LIMIT #{limit} OFFSET #{offset}
+  </select>
+</mapper>

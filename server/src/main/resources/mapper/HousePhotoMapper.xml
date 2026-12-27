@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.HousePhotoMapper">
+  <select id="findVisible" resultType="io.zpb.house.dao.entity.HousePhotoEntity">
+    SELECT p.id, p.house_id, p.storage_key, p.cover, p.uploader_id
+    FROM house_photos p JOIN houses h ON h.id = p.house_id
+    WHERE p.id = #{id} AND p.removed_at IS NULL AND h.deleted = 0
+  </select>
+
+  <insert id="append">
+    INSERT INTO house_photos (house_id, storage_key, category, position, cover, uploader_id)
+    SELECT #{houseId}, #{storageKey}, #{category}, COALESCE(MAX(position), 0) + 1, #{cover}, #{uploaderId}
+    FROM house_photos
+    WHERE house_id = #{houseId} AND removed_at IS NULL
+  </insert>
+
+  <update id="promoteFirst">
+    UPDATE house_photos SET cover = 1
+    WHERE id = (
+      SELECT id FROM house_photos
+      WHERE house_id = #{houseId} AND removed_at IS NULL
+      ORDER BY position, id LIMIT 1
+    )
+  </update>
+</mapper>

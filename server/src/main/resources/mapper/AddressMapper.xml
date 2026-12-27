@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.zpb.house.dao.mapper.AddressMapper">
+  <select id="hasCommunityColumn" resultType="boolean">
+    SELECT EXISTS(SELECT 1 FROM pragma_table_info('house_index') WHERE name='community_id')
+  </select>
+
+  <update id="addCommunityColumn">
+    ALTER TABLE house_index ADD COLUMN community_id INTEGER REFERENCES address_community(id)
+  </update>
+
+  <select id="hasSource" resultType="boolean">
+    SELECT EXISTS(SELECT 1 FROM address_source WHERE checksum=#{checksum})
+  </select>
+
+  <select id="importedAddresses" resultType="io.zpb.house.dao.mapper.AddressMapper$AddressPair">
+    SELECT district_key, community_key FROM address_seed
+  </select>
+
+  <!-- 预置清单允许跨区同名，手工录入或调整过的名称不能被后续增量导入重新绑定。 -->
+  <insert id="addSeedCommunities">
+    WITH incoming(district_key, community_key, name) AS (
+      VALUES
+      <foreach collection="items" item="entry" separator=",">
+        (#{entry.districtKey}, #{entry.communityKey}, #{entry.name})
+      </foreach>
+    )
+    INSERT INTO address_community(district_id, name, name_key, builtin)
+    SELECT d.id, incoming.name, incoming.community_key, 1
+    FROM incoming JOIN address_district d ON d.name_key=incoming.district_key
+    WHERE NOT EXISTS (
+      SELECT 1 FROM address_community a
+      WHERE a.name_key=incoming.community_key AND (a.builtin=0 OR a.version>1)
+    )
+    ON CONFLICT(district_id, name_key) DO NOTHING
+  </insert>
+
+  <insert id="markImported">
+    INSERT INTO address_seed(district_key, community_key) VALUES
+    <foreach collection="items" item="entry" separator=",">
+      (#{entry.districtKey}, #{entry.communityKey})
+    </foreach>
+  </insert>
+
+  <insert id="updateSource">
+    INSERT OR REPLACE INTO address_source(id, checksum) VALUES(1, #{checksum})
+  </insert>
+
+  <select id="unlinkedAddresses" resultType="io.zpb.house.dao.mapper.AddressMapper$AddressPair">
+    SELECT DISTINCT district, community FROM house_index
+    WHERE community_id IS NULL ORDER BY district, community LIMIT #{limit}
+  </select>
+
+  <update id="linkHouses">
+    UPDATE house_index
+    SET community_id=#{target.id}, district=#{target.district}, community=#{target.community}
+    WHERE community_id IS NULL AND district=#{source.district} AND community=#{source.community}
+  </update>
+
+  <select id="defaultDistrict" resultType="java.lang.Long">
+    SELECT district_id FROM address_default WHERE user_id=#{userId}
+  </select>
+
+  <delete id="clearDefault">
+    DELETE FROM address_default WHERE user_id=#{userId}
+  </delete>
+
+  <insert id="setDefault">
+    INSERT INTO address_default(user_id, district_id) VALUES(#{userId}, #{districtId})
+    ON CONFLICT(user_id) DO UPDATE SET district_id=excluded.district_id
+  </insert>
+
+  <select id="communities" resultType="io.zpb.house.dao.mapper.AddressMapper$CommunityRow">
+    SELECT a.id, a.district_id, a.name, a.builtin,
+           (SELECT count(*) FROM house_index h WHERE h.community_id=a.id AND h.deleted=0) AS active_count,
+           <choose>
+             <when test="admin">
+               (SELECT count(*) FROM house_index h WHERE h.community_id=a.id AND h.deleted=1)
+             </when>
+             <otherwise>0</otherwise>
+           </choose> AS archived_count,
+           a.version
+    FROM address_community a
+    <if test="id != null">
+      WHERE a.id=#{id}
+    </if>
+    ORDER BY a.id
+  </select>
+
+  <!-- 先尝试原名，再尝试带区县后缀的显示名。名称本身也可能包含连字符。 -->
+  <select id="lookup" resultType="io.zpb.house.dao.mapper.AddressMapper$LocationRow">
+    SELECT a.id, d.name AS district, a.name AS community
+    FROM address_community a JOIN address_district d ON d.id=a.district_id
+    WHERE a.id != #{except} AND (a.name_key=#{key}
+    <if test="qualified">
+      OR a.name_key || '-' || d.name_key=#{key}
+    </if>
+    )
+    ORDER BY a.name_key=#{key} DESC, a.district_id=#{districtId} DESC, a.id LIMIT 1
+  </select>
+
+  <select id="createCommunity" resultType="java.lang.Long" affectData="true" flushCache="true">
+    INSERT INTO address_community(district_id, name, name_key)
+    VALUES(#{districtId}, #{name}, #{key}) RETURNING id
+  </select>
+
+  <update id="incrementHouseRevision">
+    UPDATE house_revision SET value=value+1 WHERE id=1
+  </update>
+</mapper>

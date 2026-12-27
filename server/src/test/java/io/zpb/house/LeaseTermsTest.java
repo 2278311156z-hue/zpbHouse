@@ -3,6 +3,8 @@ package io.zpb.house;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.zpb.house.exception.ApiError;
+import io.zpb.house.model.LeaseTerms;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 

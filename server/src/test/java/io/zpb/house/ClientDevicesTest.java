@@ -2,6 +2,12 @@ package io.zpb.house;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.zpb.house.controller.ClientReleaseController;
+import io.zpb.house.dao.Db;
+import io.zpb.house.exception.ApiError;
+import io.zpb.house.model.Actor;
+import io.zpb.house.service.ClientDevices;
+import io.zpb.house.service.ClientReleaseService;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
@@ -94,10 +100,11 @@ class ClientDevicesTest {
 
     @Test
     void modeRequiresLocalAdminAndExactPublishedBuild(@TempDir Path root) throws Exception {
-        var release = new ClientRelease(
+        var service = new ClientReleaseService(
                 new Db(root.toString()), root.resolve("missing.zip").toString());
+        var release = new ClientReleaseController(service);
         var req = new MockHttpServletRequest("POST", "/api/client-release/mode");
-        var change = new ClientRelease.Change(BUILD, true);
+        var change = new ClientReleaseService.Change(BUILD, true);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
         try {
             assertEquals(401, assertThrows(ApiError.class, release::devices).http());
@@ -120,10 +127,10 @@ class ClientDevicesTest {
                             .http());
             assertEquals(
                     400,
-                    assertThrows(ApiError.class, () -> release.mode(req, new ClientRelease.Change(BUILD, null)))
+                    assertThrows(ApiError.class, () -> release.mode(req, new ClientReleaseService.Change(BUILD, null)))
                             .http());
-            assertFalse(release.force());
-            assertEquals(0, release.build());
+            assertFalse(service.policy().force());
+            assertEquals(0, service.policy().build());
         } finally {
             RequestContextHolder.resetRequestAttributes();
         }

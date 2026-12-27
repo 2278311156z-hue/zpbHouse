@@ -18,6 +18,11 @@
     </properties>
     <dependencies>
         <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-core</artifactId>
+            <version>3.5.12</version>
+        </dependency>
+        <dependency>
             <groupId>io.zpb</groupId>
             <artifactId>license-client-java</artifactId>
             <version>1.0.0</version>

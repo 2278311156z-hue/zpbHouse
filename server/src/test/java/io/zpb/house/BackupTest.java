@@ -2,6 +2,15 @@ package io.zpb.house;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.zpb.house.controller.BackupController;
+import io.zpb.house.dao.BackupFiles;
+import io.zpb.house.dao.Db;
+import io.zpb.house.exception.ApiError;
+import io.zpb.house.model.Actor;
+import io.zpb.house.model.HouseForm;
+import io.zpb.house.security.BackupWriteGate;
+import io.zpb.house.service.BackupService;
+import io.zpb.house.service.HouseService;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,10 +52,10 @@ final class BackupTest {
     @BeforeEach
     void setup() throws Exception {
         db = new Db(temp.toString());
-        var store = new HouseStore(db);
+        var store = new HouseService(db);
         request(true, true);
         try (var c = db.open()) {
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     "INSERT INTO users(name,phone,password_hash,admin,created_at) VALUES('A','18000000001','-',1,0)");
         }
@@ -65,7 +74,7 @@ final class BackupTest {
         full = Files.writeString(photos.resolve(photoId + ".jpg"), "full");
         thumb = Files.writeString(photos.resolve(photoId + "-thumb.jpg"), "thumb");
         try (var c = db.open()) {
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     "INSERT INTO house_photos(house_id,storage_key,category,position,uploader_id) VALUES(1,?,'其他',1,1)",
                     photoId);
@@ -79,7 +88,7 @@ final class BackupTest {
 
     private void rename(String name) throws SQLException {
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE users SET name=? WHERE id=1", name);
+            FixtureSql.update(c, "UPDATE users SET name=? WHERE id=1", name);
         }
     }
 
@@ -123,7 +132,7 @@ final class BackupTest {
         assertEquals("thumb", Files.readString(thumb));
         assertEquals("real", Files.readString(license));
         assertEquals("updated", Files.readString(config));
-        assertEquals(1, new HouseStore(db).get(1).photos().size());
+        assertEquals(1, new HouseService(db).get(1).photos().size());
         assertFalse(backups.hasPending());
         var safety = backups.list().stream()
                 .filter(x -> x.kind().equals("safety"))
@@ -162,13 +171,13 @@ final class BackupTest {
     @Test
     void restoresLeasesPaymentsAndAddressHistoryAsOneSnapshot() throws Exception {
         try (var c = db.open()) {
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                     INSERT INTO leases(house_id,tenant,phone,start_date,end_date,rent,deposit,cycle,notes,creator_id,created_at)
                     VALUES(1,'李','18000000002','2026-01-01','2026-12-31',150000,100000,1,'',1,1)
                     """);
-            HouseStore.update(
+            FixtureSql.update(
                     c,
                     """
                     INSERT INTO lease_payments(lease_id,category,delta,paid_on,note,operator_id,created_at)
@@ -177,10 +186,10 @@ final class BackupTest {
         }
         var item = manual();
         try (var c = db.open()) {
-            HouseStore.update(c, "UPDATE lease_payments SET delta=222");
-            HouseStore.update(c, "UPDATE leases SET rent=333");
-            HouseStore.update(c, "UPDATE address_community SET name='后改小区' WHERE name='备份测试小区'");
-            HouseStore.update(c, "DELETE FROM house_history");
+            FixtureSql.update(c, "UPDATE lease_payments SET delta=222");
+            FixtureSql.update(c, "UPDATE leases SET rent=333");
+            FixtureSql.update(c, "UPDATE address_community SET name='后改小区' WHERE name='备份测试小区'");
+            FixtureSql.update(c, "DELETE FROM house_history");
         }
         backups.prepare(item.id());
         db = new Db(temp.toString());
@@ -224,7 +233,8 @@ final class BackupTest {
 
     @Test
     void onlyLocalAdminMayRestoreAndPendingModeRejectsNewWrites() throws Exception {
-        var api = new BackupApi(db);
+        var service = new BackupService(db);
+        var api = new BackupController(service);
         var item = manual();
         var employee = request(false, true);
         assertEquals(403, assertThrows(ApiError.class, api::state).http());
@@ -245,24 +255,27 @@ final class BackupTest {
         assertEquals(
                 404,
                 assertThrows(ApiError.class, () -> api.restore("bad", local)).http());
-        api.restore(item.id(), local);
+        assertEquals("备份校验", api.restore(item.id(), local).busy());
         await(api);
-        assertTrue(api.pending());
+        assertTrue(service.pending());
+        service.daily();
+        assertEquals(item.id(), api.state().pending());
+        assertEquals("", api.state().busy());
         assertEquals(409, assertThrows(ApiError.class, api::create).http());
-        var gate = new BackupWriteGate(api);
+        var gate = new BackupWriteGate(service);
         var response = new MockHttpServletResponse();
         local.setRequestURI("/api/houses");
         local.setMethod("POST");
         gate.doFilter(local, response, (req, res) -> fail("不应执行写入"));
         assertEquals(409, response.getStatus());
         api.cancel(local);
-        assertFalse(api.pending());
-        api.create();
+        assertFalse(service.pending());
+        assertEquals("手动备份", api.create().busy());
         await(api);
         assertEquals(2, api.state().items().size());
     }
 
-    private static void await(BackupApi api) {
+    private static void await(BackupController api) {
         assertTimeout(Duration.ofSeconds(5), () -> {
             var deadline = System.nanoTime() + Duration.ofSeconds(4).toNanos();
             while (System.nanoTime() < deadline && !api.state().busy().isEmpty()) Thread.sleep(20);
