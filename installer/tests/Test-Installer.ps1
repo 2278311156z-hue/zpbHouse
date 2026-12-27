@@ -59,7 +59,7 @@ try {
 
     $messages = @{}
     foreach ($row in Read-MsiTable ActionText) { $messages[$row.Action] = $row }
-    foreach ($action in 'StopServices','DeleteServices','InstallServices','StartServices') {
+    foreach ($action in 'StopServices','DeleteServices','InstallServices','ConfigureRecovery','RecoverOnError','StartServices') {
         $message = $messages[$action]
         if ($message.Description -notmatch '栖居服务' -or $message.Description -match '\[|服务.*服务' -or $message.Template) {
             throw "Expected a single localized service progress message for $action."
@@ -83,7 +83,31 @@ try {
     }
 
     $sequence = @{}
-    foreach ($row in Read-MsiTable InstallExecuteSequence) { $sequence[$row.Action] = $row.Sequence }
+    $conditions = @{}
+    foreach ($row in Read-MsiTable InstallExecuteSequence) {
+        $sequence[$row.Action] = $row.Sequence
+        $conditions[$row.Action] = $row.Condition
+    }
+    $custom = @{}
+    foreach ($row in Read-MsiTable CustomAction) { $custom[$row.Action] = $row }
+    $recovery = [ordered]@{
+        ConfigureRecovery = '"[System64Folder]sc.exe" failure QijuHouseServer reset= 86400 actions= restart/5000/restart/15000/restart/60000'
+        RecoverOnError    = '"[System64Folder]sc.exe" failureflag QijuHouseServer 1'
+    }
+    $previous = $sequence.InstallServices
+    foreach ($action in $recovery.Keys) {
+        # Type 51 supplies CustomActionData. 0xC01 is a checked, deferred DLL action with no impersonation.
+        $setter = $custom["Set$action"]
+        $run = $custom[$action]
+        if ($setter.Type -ne 51 -or $setter.Source -cne $action -or $setter.Target -cne $recovery[$action] -or
+            $run.Type -ne 0xC01 -or $run.Source -cne 'WixCA' -or $run.Target -cne 'WixQuietExec64' -or
+            $conditions[$action] -cne ('$' + $service[0].Component_ + '=3') -or
+            !($previous -lt $sequence["Set$action"] -and $sequence["Set$action"] -lt $sequence[$action] -and
+              $sequence[$action] -lt $sequence.StartServices)) {
+            throw "Invalid Windows service recovery command, execution mode or timing: $action."
+        }
+        $previous = $sequence[$action]
+    }
     $upgrade = @(Read-MsiTable Upgrade | Where-Object UpgradeCode -eq $props.UpgradeCode)
     if ($props.UpgradeCode -ne '{14FE9063-B857-47BD-948E-A42CD7EC7D6C}' -or
         !($upgrade | Where-Object { $_.ActionProperty -eq 'WIX_UPGRADE_DETECTED' -and $_.VersionMax -eq $props.ProductVersion }) -or
@@ -196,7 +220,7 @@ try {
     if ($files.Count -ne 1 -or !(Test-Path -LiteralPath (Join-Path $app 'HostExe') -PathType Leaf)) {
         throw "Unexpected MSI-only payload: $($files.Keys -join ', ')"
     }
-    Write-Output "MSI $($props.ProductVersion) passed: $checked ZIP paths + service host, startup, shortcuts, upgrade and retention."
+    Write-Output "MSI $($props.ProductVersion) passed: $checked ZIP paths + service host, startup, recovery, shortcuts, upgrade and retention."
 } finally {
     $resolved = (Resolve-Path -LiteralPath $stage).Path
     if ((Split-Path -Parent $resolved) -eq $tools -and $resolved -eq $stage) {

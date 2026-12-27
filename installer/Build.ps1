@@ -61,10 +61,10 @@ $inventory = & "$root\Package.ps1" -PublicKey $PublicKey -GetInventory
 & "$PSScriptRoot\Artwork.ps1" -OutputDirectory $work
 $options = @('/nologo','/target:winexe','/optimize+','/warnaserror+','/platform:x64','/codepage:65001',
     '/reference:System.ServiceProcess.dll','/reference:System.Web.Extensions.dll',"/win32icon:$icons\QijuServer.ico")
-& $compiler @options "/out:$work\Qiju.Service.exe" "$PSScriptRoot\ServiceHost.cs"
+& $compiler @options "/out:$work\Qiju.Service.exe" "$PSScriptRoot\ServiceHost.cs" "$PSScriptRoot\ServicePower.cs"
 if ($LASTEXITCODE) { throw 'Service host build failed.' }
 $console = Join-Path $work '栖居管理服务端.exe'
-& $compiler @options "/out:$console" "/win32manifest:$desktop\Desktop.manifest" "/resource:$icons\QijuServer.png,Qiju.Header.png" "$desktop\Common.cs" "$desktop\Server.cs" "$PSScriptRoot\ServiceConsole.cs"
+& $compiler @options "/out:$console" "/win32manifest:$desktop\Desktop.manifest" "/resource:$icons\QijuServer.png,Qiju.Header.png" "$desktop\Common.cs" "$desktop\Server.cs" "$PSScriptRoot\ServiceConsole.cs" "$PSScriptRoot\ServiceStatus.cs" "$PSScriptRoot\ServicePower.cs"
 if ($LASTEXITCODE) { throw 'Console build failed.' }
 $client = $inventory['client\栖居管理系统.exe']
 $inventory.Remove('栖居管理服务端.exe')

@@ -96,6 +96,24 @@
       <ComponentGroupRef Id="HouseFiles"/>
     </Feature>
     <UIRef Id="QijuWizard"/>
+    <!-- Microsoft's MsiConfigureServices documentation recommends sc.exe for recovery.
+         Only configure the newly installed/repaired service. SCM repeats the last delay. -->
+    <SetProperty Id="ConfigureRecovery" Before="ConfigureRecovery" Sequence="execute"
+                 Value="&quot;[System64Folder]sc.exe&quot; failure QijuHouseServer reset= 86400 actions= restart/5000/restart/15000/restart/60000"/>
+    <SetProperty Id="RecoverOnError" Before="RecoverOnError" Sequence="execute"
+                 Value="&quot;[System64Folder]sc.exe&quot; failureflag QijuHouseServer 1"/>
+    <CustomAction Id="ConfigureRecovery" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+                  Execute="deferred" Impersonate="no" Return="check"/>
+    <CustomAction Id="RecoverOnError" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+                  Execute="deferred" Impersonate="no" Return="check"/>
+    <InstallExecuteSequence>
+      <Custom Action="ConfigureRecovery" After="InstallServices">$Service=3</Custom>
+      <Custom Action="RecoverOnError" After="ConfigureRecovery">$Service=3</Custom>
+    </InstallExecuteSequence>
+    <UI>
+      <ProgressText Action="ConfigureRecovery">正在设置栖居服务异常恢复</ProgressText>
+      <ProgressText Action="RecoverOnError">正在设置栖居服务异常恢复</ProgressText>
+    </UI>
     <WixVariable Id="WixUIDialogBmp" Value="$(var.Work)\dialog.bmp"/>
     <WixVariable Id="WixUIBannerBmp" Value="$(var.Work)\banner.bmp"/>
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR"/>

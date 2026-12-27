@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -31,6 +32,47 @@ namespace Qiju
             if (!condition) throw new InvalidDataException(error);
         }
 
+        static bool? ReadSignal(string name)
+        {
+            try
+            {
+                using (var signal = EventWaitHandle.OpenExisting(name, EventWaitHandleRights.Synchronize))
+                    return signal.WaitOne(0);
+            }
+            catch (WaitHandleCannotBeOpenedException) { return null; }
+        }
+
+        static void TestPower()
+        {
+            string name = @"Global\Qiju.Test.Power." + Guid.NewGuid().ToString("N");
+            bool? plugged = false;
+            // Exercise real PowerSetRequest/ClearRequest and console-style status reads
+            // with an isolated event and simulated supply changes, never edit a power plan.
+            var power = new ServicePower(Console.WriteLine, name, delegate { return plugged; });
+            using (power)
+            {
+                Check(ReadSignal(name) == false, "Battery must not prevent automatic sleep");
+                plugged = true;
+                power.Refresh(false);
+                Check(ReadSignal(name) == true, "AC power request failed");
+                power.Refresh(false);
+                power.Refresh(true);
+                Check(ReadSignal(name) == true, "Lost request after resume");
+                plugged = false;
+                power.Refresh(false);
+                Check(ReadSignal(name) == false, "Did not release on battery");
+                plugged = null;
+                power.Refresh(false);
+                Check(ReadSignal(name) == false, "Unknown supply must respect system settings");
+                plugged = true;
+                power.Refresh(false);
+                Check(ReadSignal(name) == true, "Did not restore on reconnection");
+            }
+            power.Refresh(true);
+            power.Dispose();
+            Check(ReadSignal(name) == null, "Leaked power status after stop");
+        }
+
         static string Api(int port, CookieContainer cookies, string method, string token = null)
         {
             var request = WebRequest.CreateHttp("http://127.0.0.1:" + port + "/api/" + method);
@@ -54,6 +96,7 @@ namespace Qiju
         {
             try
             {
+                TestPower();
                 var root = AppDomain.CurrentDomain.BaseDirectory;
                 var listener = new TcpListener(IPAddress.Loopback, 0);
                 listener.Start();
@@ -65,6 +108,7 @@ namespace Qiju
                     {
                         try { conflict.Start(delegate { }, delegate { }); throw new Exception("Port conflict ignored"); }
                         catch (IOException ex) { Check(ex.Message.Contains(port.ToString()), "Wrong port error"); }
+                        Check(ReadSignal(conflict.PowerEventName) == null, "Failed startup retained power guard");
                     }
                 }
                 finally { listener.Stop(); }
@@ -75,9 +119,13 @@ namespace Qiju
                     var clock = Stopwatch.StartNew();
                     using (var exited = new ManualResetEvent(false))
                     {
+                        string signalName;
                         using (var host = new HouseWorker(root, args[0], port))
                         {
+                            signalName = host.PowerEventName;
                             host.Start(delegate { }, delegate { exited.Set(); });
+                            host.PowerChanged(true);
+                            Check(ReadSignal(signalName) == (ServicePower.OnMains() == true), "Worker power status mismatch");
                             var cookies = new CookieContainer();
                             var state = Json.Deserialize<State>(Api(port, cookies, "session"));
                             Check(state.local && !state.demo && !state.discovery && state.product == "qiju-house"
@@ -98,13 +146,15 @@ namespace Qiju
                                     BindingFlags.Instance | BindingFlags.NonPublic).GetValue(host);
                                 proc.StandardInput.Close();
                                 Check(exited.WaitOne(15000), "Unexpected child exit not reported");
+                                Check(ReadSignal(signalName) == null, "Child exit retained power guard");
                             }
                         }
+                        Check(ReadSignal(signalName) == null, "Worker stop retained power guard");
                         Check(exited.WaitOne(0) == (pass == 1), "Normal stop reported as a crash");
                     }
                     Console.WriteLine("Worker pass {0} completed on localhost:{1} in {2} ms", pass + 1, port, clock.ElapsedMilliseconds);
                 }
-                Console.WriteLine("OK: port guard, isolated setup, normal stop, restart, persistent data and child-exit notification.");
+                Console.WriteLine("OK: AC, battery, resume, cleanup, port guard, isolated setup, normal stop, restart, persistent data and child-exit notification.");
                 return 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

@@ -12,10 +12,41 @@ namespace Qiju
     sealed partial class Server
     {
         const string ServiceName = "QijuHouseServer";
-        const int StartupRowHeight = 0; // The MSI configures automatic startup in Windows.
+        const int StartupRowHeight = 36;
+        Label startupState, sleepState, recoveryState;
         readonly string data = Path.Combine(Environment.GetFolderPath(
             Environment.SpecialFolder.CommonApplicationData), "QijuHouse");
         bool changing;
+
+        partial void ConfigureStartup()
+        {
+            Ui.Text(this, "运行保障", 27, 352, 88, 30, 14, false, Ui.Muted);
+            startupState = Ui.Text(this, "开机自启检测中", 117, 352, 135, 30, 13, false, Ui.Muted);
+            sleepState = Ui.Text(this, "防睡眠检测中", 260, 352, 150, 30, 13, false, Ui.Muted);
+            recoveryState = Ui.Text(this, "异常恢复检测中", 420, 352, 135, 30, 13, false, Ui.Muted);
+        }
+
+        static void Indicator(Label label, bool? enabled, string on, string off, string unknown)
+        {
+            string text = "●  " + (enabled == true ? on : enabled == false ? off : unknown);
+            var color = enabled == true ? Ui.Success : enabled == false ? Ui.Alert : Ui.Muted;
+            if (label.Text != text) label.Text = text;
+            if (label.ForeColor != color) label.ForeColor = color;
+        }
+
+        void ShowPolicies(bool? startup, bool? recovery)
+        {
+            Indicator(startupState, startup, "开机自启", "开机自启未启用", "开机自启未确认");
+            Indicator(recoveryState, recovery, "异常自动恢复", "异常恢复未启用", "异常恢复未确认");
+        }
+
+        void ShowSleep(bool healthy, bool stopped = false)
+        {
+            bool? ac = healthy ? ServicePower.OnMains() : null;
+            string idle = stopped ? "防睡眠已暂停" : ac == false ? "电池供电 · 可睡眠" : "防睡眠未确认";
+            Indicator(sleepState, ac == true ? ServiceStatus.SleepBlocked() : null,
+                "接电防睡眠", "防睡眠未生效", idle);
+        }
 
         void WireEvents(ContextMenuStrip menu, bool quiet)
         {
@@ -70,13 +101,18 @@ namespace Qiju
             try
             {
                 ServiceControllerStatus state;
-                using (var service = new ServiceController(ServiceName)) state = service.Status;
+                using (var service = new ServiceController(ServiceName))
+                {
+                    state = service.Status;
+                    ShowPolicies(ServiceStatus.AutoStart(service), ServiceStatus.Recovery(ServiceName));
+                }
                 bool stopped = state == ServiceControllerStatus.Stopped;
                 bool running = state == ServiceControllerStatus.Running;
                 toggle.Text = stopped ? "启动服务" : "停止服务";
                 toggle.Enabled = stopped || running;
                 if (!running)
                 {
+                    ShowSleep(false, stopped);
                     timer.Interval = stopped ? 2500 : 650;
                     started = DateTime.MinValue;
                     retrying = false;
@@ -94,10 +130,12 @@ namespace Qiju
                     if (health.demo == true) throw new InvalidDataException("检测到演示服务，请核对端口。");
                     retrying = false;
                     ApplyHealth(health);
+                    ShowSleep(true);
                 }
                 catch (Exception ex)
                 {
                     if (IsDisposed || changing) return;
+                    ShowSleep(false);
                     timer.Interval = 1000;
                     if (enter.Enabled && !retrying) { retrying = true; return; }
                     if (enter.Enabled || (DateTime.Now - started).TotalSeconds > 45)
@@ -107,6 +145,8 @@ namespace Qiju
             catch (Exception)
             {
                 if (IsDisposed) return;
+                ShowPolicies(null, null);
+                ShowSleep(false);
                 timer.Interval = 4000;
                 toggle.Enabled = false;
                 Unavailable("无法读取服务", "请检查 Windows 服务“栖居管理服务端”，或重新运行安装程序进行修复。", true);

@@ -26,6 +26,7 @@ namespace Qiju
         {
             ServiceName = "QijuHouseServer";
             CanShutdown = true;
+            CanHandlePowerEvent = true;
             AutoLog = false; // LocalService cannot create an event log source.
         }
 
@@ -42,10 +43,20 @@ namespace Qiju
             RequestAdditionalTime(30000);
             worker.Start(RequestAdditionalTime, delegate
             {
-                // A failed Java process must not leave a permanently "running" service.
-                ExitCode = 1067;
-                Stop();
+                // The child has exited and the worker cleaned up. Report a process failure
+                // to SCM even before a new non-crash recovery flag takes effect at reboot.
+                Environment.Exit(1067);
             });
+        }
+
+        protected override bool OnPowerEvent(PowerBroadcastStatus status)
+        {
+            if (status == PowerBroadcastStatus.PowerStatusChange)
+                worker.PowerChanged(false);
+            else if (status == PowerBroadcastStatus.ResumeAutomatic || status == PowerBroadcastStatus.ResumeSuspend ||
+                     status == PowerBroadcastStatus.ResumeCritical)
+                worker.PowerChanged(true);
+            return true;
         }
 
         protected override void OnStop()
@@ -63,6 +74,7 @@ namespace Qiju
         readonly int port;
         readonly object logLock = new object();
         Process child;
+        ServicePower power;
         StreamWriter log;
         int stopping;
 
@@ -71,6 +83,12 @@ namespace Qiju
             this.root = root;
             this.data = data;
             this.port = port;
+        }
+
+        // An isolated test host must never publish status for the installed service.
+        internal string PowerEventName
+        {
+            get { return port == 9280 ? ServicePower.EventName : ServicePower.EventName + "." + port; }
         }
 
         // The Java LAN selector takes an interface snapshot during startup. Allow
@@ -148,11 +166,15 @@ namespace Qiju
                         nextHint += 8000;
                     }
                 }
+                power = new ServicePower(Write, PowerEventName, ServicePower.OnMains);
                 child.Exited += delegate
                 {
-                    if (Volatile.Read(ref stopping) != 0) return;
-                    Write("后台服务异常退出。");
-                    failed();
+                    // Stop, upgrade and shutdown claim the worker before closing stdin.
+                    if (Interlocked.Exchange(ref stopping, 1) != 0) return;
+                    Write(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " 后台服务异常退出，退出码 "
+                        + child.ExitCode + "，将由 Windows 按服务恢复策略重启。");
+                    try { Cleanup(); }
+                    finally { failed(); }
                 };
                 child.EnableRaisingEvents = true;
             }
@@ -162,6 +184,12 @@ namespace Qiju
                 Dispose();
                 throw;
             }
+        }
+
+        internal void PowerChanged(bool resumed)
+        {
+            var guard = power;
+            if (guard != null) guard.Refresh(resumed);
         }
 
         bool Ready()
@@ -210,8 +238,14 @@ namespace Qiju
         public void Dispose()
         {
             if (Interlocked.Exchange(ref stopping, 1) != 0) return;
+            Cleanup();
+        }
+
+        void Cleanup()
+        {
             try
             {
+                if (power != null) power.Dispose();
                 if (child == null) return;
                 if (!child.HasExited)
                 {
