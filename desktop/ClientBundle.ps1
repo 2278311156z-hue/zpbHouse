@@ -28,7 +28,7 @@ function Get-HousePublisher {
 }
 
 function New-HouseClientBundle {
-    param([string]$Destination)
+    param([string]$ClientDirectory, [string]$Destination)
     # Retain the stable ASCII transport ID for the signed update protocol used by older desktops.
     $files = 'HouseClient.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt'
     $build = [IO.File]::ReadAllText($BuildFile)
@@ -38,7 +38,7 @@ function New-HouseClientBundle {
     try {
         foreach ($name in $files) {
             $actual = if ($name -eq 'HouseClient.exe') { '栖居房屋管理系统.exe' } else { $name }
-            $bytes = [IO.File]::ReadAllBytes((Join-Path $ClientDir $actual))
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $ClientDirectory $actual))
             $digest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','')
             $manifest += "$name $digest`n"
             $stream = $zip.CreateEntry($name).Open()

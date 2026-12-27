@@ -47,7 +47,7 @@
     <?if $(sys.BUILDARCH) = x86 ?>
     <Condition Message="请在 64 位 Windows 上使用 x64 安装包。">Installed OR NOT VersionNT64</Condition>
     <?else?>
-    <Condition Message="请在 32 位 Windows 上使用 x86 安装包。">Installed OR VersionNT64</Condition>
+    <Condition Message="请在 32 位 Windows 上使用 x32 安装包。">Installed OR VersionNT64</Condition>
     <?endif?>
     <Condition Message="请先安装 Microsoft .NET Framework 4.8 或更高版本。"><![CDATA[Installed OR (FRAMEWORK AND FRAMEWORK >= "#528040")]]></Condition>
     <Condition Message="发现免安装版房源数据。请先按迁移说明停服、备份并将完整数据复制到 [CommonAppDataFolder]QijuHouse，再运行本安装程序。">Installed OR WIX_UPGRADE_DETECTED OR NOT PORTABLEDB OR MACHINEDB</Condition>
@@ -124,11 +124,19 @@
                   Execute="deferred" Impersonate="no" Return="check"/>
     <CustomAction Id="RecoverOnError" BinaryKey="WixCA" DllEntry="$(var.QuietExec)"
                   Execute="deferred" Impersonate="no" Return="check"/>
+    <!-- 仅交互安装时为启动安装的账号开通备份只读权限。服务启动后目录已存在。
+         静默安装、修复和其他账号保留控制台的一次性 Windows 授权流程。 -->
+    <SetProperty Id="GrantBackupRead" Before="GrantBackupRead" Sequence="execute"
+                 Value="&quot;[$(var.SystemFolder)]icacls.exe&quot; &quot;[CommonAppDataFolder]QijuHouse\backups&quot; /grant *[UserSID]:(OI)(CI)R /L"/>
+    <CustomAction Id="GrantBackupRead" BinaryKey="WixCA" DllEntry="$(var.QuietExec)"
+                  Execute="deferred" Impersonate="no" Return="ignore"/>
     <InstallExecuteSequence>
       <Custom Action="ConfigureRecovery" After="InstallServices">$Service=3</Custom>
       <Custom Action="RecoverOnError" After="ConfigureRecovery">$Service=3</Custom>
+      <Custom Action="GrantBackupRead" After="StartServices">NOT Installed AND UILevel = 5 AND UserSID AND $Service=3</Custom>
     </InstallExecuteSequence>
     <UI>
+      <ProgressText Action="GrantBackupRead">正在配置备份目录只读权限</ProgressText>
       <ProgressText Action="ConfigureRecovery">正在设置栖居服务异常恢复</ProgressText>
       <ProgressText Action="RecoverOnError">正在设置栖居服务异常恢复</ProgressText>
     </UI>

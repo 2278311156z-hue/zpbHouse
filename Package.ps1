@@ -67,15 +67,22 @@ function Assert-HouseProductionJar([string]$Path) {
 
 # Distribute only known program files. Existing logs and customer data are never added to either ZIP.
 Assert-HouseProductionJar $ServerJar
-$client = [ordered]@{}
-foreach ($name in '栖居房屋管理系统.exe','Microsoft.Web.WebView2.WinForms.dll','Microsoft.Web.WebView2.Core.dll',
-        'WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt') {
-    $client[$name] = Join-Path $Desktop "HouseClient\$name"
+function Get-HouseClientFiles([string]$Folder) {
+    $files = [ordered]@{}
+    foreach ($name in '栖居房屋管理系统.exe','Microsoft.Web.WebView2.WinForms.dll','Microsoft.Web.WebView2.Core.dll',
+            'WebView2Loader.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt') {
+        $files[$name] = Join-Path $Desktop "$Folder\$name"
+    }
+    return $files
 }
+
+$universalClient = Get-HouseClientFiles 'HouseClient'
+$clientName = if ($isX86) { 'HouseClient-x86' } else { 'HouseClient' }
+$client = Get-HouseClientFiles $clientName
 $server = [ordered]@{
     '栖居房屋管理服务端.exe' = (Join-Path $Desktop 'HouseServer\栖居房屋管理服务端.exe')
     'app\server.jar' = $ServerJar
-    'app\HouseClient.zip' = (Join-Path $Desktop 'HouseClient.zip')
+    'app\HouseClient.zip' = (Join-Path $Desktop "$clientName.zip")
     'address-data\xian.tsv' = $Seed
     'address-data\xian-sources.tsv' = (Join-Path $PSScriptRoot 'docs\xian-sources.tsv')
     'address-data\README.txt' = (Join-Path $PSScriptRoot 'docs\address-data.txt')
@@ -100,19 +107,65 @@ if (!$server['runtime\bin\java.exe'] -or !$server['runtime\lib\modules']) { thro
 foreach ($entry in $server.GetEnumerator()) {
     if (!(Test-Path -LiteralPath $entry.Value -PathType Leaf)) { throw "Build artifacts missing: $($entry.Value)" }
 }
-$bundle = [IO.Compression.ZipFile]::OpenRead($server['app\HouseClient.zip'])
-$sha = [Security.Cryptography.SHA256]::Create()
-try {
-    if ($bundle.Entries.Count -ne $client.Count+2 -or !$bundle.GetEntry('manifest.txt') -or !$bundle.GetEntry('manifest.sig')) {
-        throw 'Incomplete signed client bundle.'
+function Assert-HouseClientPlatform($Files, [bool]$X86) {
+    $exe = $Files['栖居房屋管理系统.exe']
+    # .NET Core 不再提供 ProcessorArchitecture 的有效值，直接读取托管 PE 的 32BITREQUIRED。
+    if ($PSEdition -eq 'Core') {
+        $pe = [Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($exe))
+        try {
+            $flags = [int]$pe.PEHeaders.CorHeader.Flags
+            $isRequired32 = ($flags -band 2) -ne 0
+            if ([int]$pe.PEHeaders.CoffHeader.Machine -ne 0x14c -or !($flags -band 1) -or $isRequired32 -ne $X86) {
+                throw "Wrong client architecture: $exe"
+            }
+        } finally { $pe.Dispose() }
+    } else {
+        $expected = if ($X86) { 'X86' } else { 'MSIL' }
+        if ([Reflection.AssemblyName]::GetAssemblyName($exe).ProcessorArchitecture -ne $expected) {
+            throw "Wrong client architecture: $exe"
+        }
     }
-    foreach ($name in $client.Keys) {
-        $wireName = if ($name -eq '栖居房屋管理系统.exe') { 'HouseClient.exe' } else { $name }
-        $stream = $bundle.GetEntry($wireName).Open()
-        try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') } finally { $stream.Dispose() }
-        if ($hash -ne (Get-FileHash -LiteralPath $client[$name]).Hash) { throw "Client bundle differs from desktop files: $name" }
-    }
-} finally { $sha.Dispose(); $bundle.Dispose() }
+    $loader = $Files['WebView2Loader.dll']
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($loader))
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $reader.BaseStream.Position = $reader.ReadInt32()
+        $expectedMachine = if ($X86) { 0x14c } else { 0x8664 }
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $expectedMachine) {
+            throw "Wrong native loader architecture: $loader"
+        }
+    } finally { $reader.Dispose() }
+}
+
+function Assert-HouseClientBundle([string]$Path, $Files, [bool]$X86) {
+    Assert-HouseClientPlatform $Files $X86
+    $bundle = [IO.Compression.ZipFile]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        if ($bundle.Entries.Count -ne $Files.Count+2 -or !$bundle.GetEntry('manifest.txt') -or !$bundle.GetEntry('manifest.sig')) {
+            throw "Incomplete signed client bundle: $Path"
+        }
+        $reader = [IO.StreamReader]::new($bundle.GetEntry('manifest.txt').Open(), [Text.Encoding]::ASCII)
+        try {
+            if ($reader.ReadLine() -cne 'QIJU-HOUSE-CLIENT-1') { throw "Invalid client manifest: $Path" }
+            $number = $reader.ReadLine()
+            if ($number -notmatch '^[0-9]{14}$') { throw "Invalid client build number: $Path" }
+        } finally { $reader.Dispose() }
+        foreach ($name in $Files.Keys) {
+            $wireName = if ($name -eq '栖居房屋管理系统.exe') { 'HouseClient.exe' } else { $name }
+            $stream = $bundle.GetEntry($wireName).Open()
+            try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') } finally { $stream.Dispose() }
+            if ($hash -ne (Get-FileHash -LiteralPath $Files[$name]).Hash) { throw "Client bundle differs from desktop files: $name" }
+        }
+        return $number
+    } finally { $sha.Dispose(); $bundle.Dispose() }
+}
+
+$commonBuild = Assert-HouseClientBundle (Join-Path $Desktop 'HouseClient.zip') $universalClient $false
+if ($isX86) {
+    $x86Build = Assert-HouseClientBundle $server['app\HouseClient.zip'] $client $true
+    if ($commonBuild -cne $x86Build) { throw 'The x86 and AnyCPU clients must be built together.' }
+}
 if ($GetInventory -and !$InstallerBuild) { return $server }
 if ($CheckOnly) { Write-Output 'Production package inputs are ready.'; return }
 
@@ -130,10 +183,11 @@ $running = @(Get-Process -Name $processNames -ErrorAction SilentlyContinue | Whe
 if ($running.Count) { throw 'Exit the clients and stop the server in release before updating this installation.' }
 
 function Publish-HouseBundle([string]$Name, $Inventory) {
-    # 客户端通用，两个服务端分别保留自己的运行时，压缩包内沿用 HouseServer 根目录。
-    $folderName = if ($isX86 -and $Name -eq 'HouseServer') { 'HouseServer-x86' } else { $Name }
+    # 两个服务端分别保留自己的运行时与客户端，压缩包内沿用 HouseServer 根目录。
+    $folderName = if ($isX86 -and $Name -eq 'HouseServer') { 'HouseServer-x32' } else { $Name }
     $folder = Join-Path $Release $folderName
-    $archivePath = Join-Path $archiveDir "$Name-Windows-$Architecture.zip"
+    $label = if ($isX86) { 'x32' } else { 'x64' }
+    $archivePath = Join-Path $archiveDir "$Name-Windows-$label.zip"
     foreach ($file in $Inventory.GetEnumerator()) {
         $destination = Join-Path $folder $file.Key
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force
@@ -158,6 +212,6 @@ function Publish-HouseBundle([string]$Name, $Inventory) {
     }
 }
 
-Publish-HouseBundle 'HouseClient' $client
+Publish-HouseBundle 'HouseClient' $universalClient
 Publish-HouseBundle 'HouseServer' $server
 if ($GetInventory) { return $server }

@@ -13,7 +13,7 @@ const work=mkdtempSync('.tools/recovery-')
 const log=openSync(work+'/log.txt','a')
 const port = await randomPort()
 const origin='http://127.0.0.1:'+port
-const java=process.argv.includes('--x86')?'release/HouseServer-x86/runtime/bin/java.exe':'.tools/runtime/bin/java.exe'
+const java=process.argv.includes('--x86')?'release/HouseServer-x32/runtime/bin/java.exe':'.tools/runtime/bin/java.exe'
 let proc,exited
 async function start(){
   proc=spawn(java,['-Dhouse.stdio=true','-Dserver.port='+port,

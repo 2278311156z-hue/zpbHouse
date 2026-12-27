@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -126,6 +127,25 @@ namespace Qiju
                 return input.ReadToEnd();
         }
 
+        static void CheckClientDownload(int port, string root)
+        {
+            var url = "http://127.0.0.1:" + port + "/client/download.zip";
+            using (var client = new WebClient { Proxy = null })
+            using (var bytes = new MemoryStream(client.DownloadData(url)))
+            using (var zip = new ZipArchive(bytes, ZipArchiveMode.Read))
+            {
+                var exe = zip.GetEntry("栖居房屋管理系统.exe");
+                Check(exe != null && zip.GetEntry("WebView2Loader.dll") != null, "Incomplete employee download.");
+                string path = Path.Combine(root, "DownloadedClient.exe");
+                using (var source = exe.Open())
+                using (var target = File.Create(path))
+                    source.CopyTo(target);
+                var expected = Environment.Is64BitProcess ? ProcessorArchitecture.MSIL : ProcessorArchitecture.X86;
+                Check(AssemblyName.GetAssemblyName(path).ProcessorArchitecture == expected, "Wrong downloaded client architecture.");
+                Console.WriteLine("Employee download verified: " + expected);
+            }
+        }
+
         static int Main(string[] args)
         {
             try
@@ -182,6 +202,7 @@ namespace Qiju
                             if (pass == 0)
                             {
                                 Check(state.setup && !String.IsNullOrEmpty(state.instanceId), "Missing setup page");
+                                CheckClientDownload(port, root);
                                 id = state.instanceId;
                                 Api(port, cookies, "setup", state.csrf);
                             }

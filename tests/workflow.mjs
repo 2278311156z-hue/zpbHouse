@@ -10,13 +10,14 @@ import { randomPort } from './test-port.mjs'
 process.chdir(resolve(import.meta.dirname,'..'))
 const prod=process.argv.includes('--production')
 const architecture=process.argv.includes('--x86')?'x86':'x64'
-const productionRoot=architecture==='x86'?'release/HouseServer-x86':'release/HouseServer'
+const productionRoot=architecture==='x86'?'release/HouseServer-x32':'release/HouseServer'
 const work=mkdtempSync('.tools/qa-')
 const port = await randomPort()
 const origin='http://127.0.0.1:'+port
 const log=openSync(work+'/log.txt','a')
 const jar=!prod?'.demo/demo.jar':process.argv.includes('--staged')?'server/target/server.jar':productionRoot+'/app/server.jar'
-const bundle=process.argv.includes('--staged')?'desktop/dist/HouseClient.zip':productionRoot+'/app/HouseClient.zip'
+const stagedBundle=architecture==='x86'?'desktop/dist/HouseClient-x86.zip':'desktop/dist/HouseClient.zip'
+const bundle=process.argv.includes('--staged')?stagedBundle:productionRoot+'/app/HouseClient.zip'
 const proc=spawn(prod?productionRoot+'/runtime/bin/java.exe':'.tools/runtime/bin/java.exe',
   ['-Dhouse.stdio=true','-Dserver.port='+port,'-Dhouse.dir='+work,...(prod?['-Dhouse.client.bundle='+bundle]:[]),'-jar',jar],{windowsHide:true,stdio:['pipe',log,log]})
 const exited=once(proc,'exit')

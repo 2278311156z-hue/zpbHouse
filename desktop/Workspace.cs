@@ -216,7 +216,7 @@ namespace Qiju
             {
                 if (IsDisposed || Disposing)
                     return;
-                Client.Fallback(origin, ex);
+                Client.ReportStartupFailure(ex);
                 Close();
             }
         }

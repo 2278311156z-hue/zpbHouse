@@ -12,6 +12,10 @@ namespace Qiju
     // 安装版控制台只监控 Windows 服务，关闭窗口不会停止后台服务。
     sealed partial class Server
     {
+        // MSI 替换程序后，旧托盘窗口可能还在运行。仅唤醒同一构建的安装版控制台。
+        static readonly string ActivationSignal = @"Local\Qiju.HouseServer.Installed."
+            + typeof(Server).Module.ModuleVersionId.ToString("N");
+        readonly DateTime consoleStamp = File.GetLastWriteTimeUtc(Application.ExecutablePath);
         const string ServiceName = "QijuHouseServer";
         const int StartupRowHeight = 36;
         Label startupState, sleepState, recoveryState;
@@ -95,22 +99,10 @@ namespace Qiju
 
             // Windows 管理员的普通桌面进程同样会受到 UAC 令牌过滤。
             // 不提升控制台或客户端，读权限只授予当前交互账号。
-            SecurityIdentifier user;
-            string account;
-            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
-            {
-                user = identity.User;
-                account = identity.Name;
-            }
-            string notice = "是否允许 Windows 账号 " + account + " 长期只读访问以下目录？\n\n"
-                + path + "\n权限范围包括该目录中的所有备份。\n\n"
-                + "包含账号和业务数据，请仅授权给可信的维护人员。确认后需由 Windows 管理员批准。";
-            if (MessageBox.Show(this, notice, "申请目录只读权限", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-                return false;
             try
             {
-                using (var process = Process.Start(folders.ReadGrant(path, user)))
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                using (var process = Process.Start(folders.ReadGrant(path, identity.User)))
                 {
                     await Task.Run(() => process.WaitForExit());
                     if (process.ExitCode != 0 || !ServiceFolders.CanList(path))
@@ -183,6 +175,12 @@ namespace Qiju
             probing = true;
             try
             {
+                // 已被覆盖升级或卸载的控制台自行退出，后台服务交给 Windows 管理。
+                if (File.GetLastWriteTimeUtc(Application.ExecutablePath) != consoleStamp)
+                {
+                    ExitConsole();
+                    return;
+                }
                 ServiceControllerStatus state;
                 using (var service = new ServiceController(ServiceName))
                 {

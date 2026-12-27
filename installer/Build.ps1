@@ -33,7 +33,8 @@ if ((Get-FileHash -LiteralPath $zip).Hash -ne '6AC824E1642D6F7277D0ED7EA09411A50
 if (!(Test-Path -LiteralPath "$wix\light.exe")) { Expand-Archive -LiteralPath $zip -DestinationPath $wix -Force }
 
 # The public filename stays fixed. Windows Installer compares ProductVersion, not the filename.
-$output = Join-Path $root "release\栖居房屋管理系统-服务端安装包-1.1.1-$Architecture.msi"
+$label = if ($isX86) { 'x32' } else { 'x64' }
+$output = Join-Path $root "release\栖居房屋管理系统-服务端安装包-1.1.1-$label.msi"
 Add-Type -Path (Join-Path $wix 'Microsoft.Deployment.WindowsInstaller.dll')
 function Get-QijuBuildVersion([version]$Minimum, [string[]]$Packages) {
     # The last release before the fixed filename was 1.1.3. Never reuse its ProductCode.
@@ -60,14 +61,16 @@ function Get-QijuBuildVersion([version]$Minimum, [string[]]$Packages) {
 }
 # 品牌改名后首次升级也要读取旧安装包，两个架构独立递增。
 $previousPackages = @($output, "$work\Qiju.msi")
-if (!$isX86) {
+if ($isX86) {
+    $previousPackages += Join-Path $root 'release\栖居房屋管理系统-服务端安装包-1.1.1-x86.msi'
+} else {
     $previousPackages += Join-Path $root 'release\栖居管理系统-服务端安装包-1.1.1-x64.msi'
 }
 $Version = Get-QijuBuildVersion -Minimum $Version -Packages $previousPackages
 Write-Output "Building $Architecture MSI ProductVersion $Version"
 
 # Consume the production allowlist, never a live installation or an entire release folder.
-$archive = "HouseServer-Windows-$Architecture.zip"
+$archive = "HouseServer-Windows-$label.zip"
 $prepareZip = $isX86 -and !$ValidationZip
 $inventory = & "$root\Package.ps1" -PublicKey $PublicKey -GetInventory -Architecture $Architecture -Offline:$Offline -InstallerBuild:$prepareZip
 if ($prepareZip) {

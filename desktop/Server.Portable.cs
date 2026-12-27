@@ -12,6 +12,7 @@ namespace Qiju
     // The portable edition owns Java directly and only runs while its Windows user is signed in.
     sealed partial class Server
     {
+        const string ActivationSignal = @"Local\Qiju.HouseServer.9280";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string RunName = "Qiju.HouseServer";
         readonly string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".zpb", "house");

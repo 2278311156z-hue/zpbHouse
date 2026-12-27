@@ -22,12 +22,44 @@ namespace Qiju
             {
                 window.tray.Visible = false;
                 CheckConsole(window.Handle != IntPtr.Zero, "Missing console handle.");
+                int backupButtons = 0;
                 foreach (Control control in window.Controls)
+                {
                     CheckConsole(control.Text != "收起到托盘" && control.Text != "数据目录", "Redundant console button.");
+                    if (control.Text == "备份目录")
+                        backupButtons++;
+                }
+                CheckConsole(backupButtons == 1, "Expected one direct backup button.");
+                CheckConsole(ActivationSignal.EndsWith(typeof(Server).Module.ModuleVersionId.ToString("N")),
+                    "The installed console must not wake another build or the portable server.");
                 window.Close();
                 CheckConsole(!window.IsDisposed && !window.Visible, "Close must keep the console in the tray.");
                 window.tray.ContextMenuStrip.Items["exit"].PerformClick();
                 CheckConsole(window.IsDisposed, "The tray exit command must close the console.");
+            }
+        }
+
+        internal static void CheckClient(string testRoot)
+        {
+            string directory = Directory.CreateDirectory(Path.Combine(testRoot, "服务 端", "client")).FullName;
+            string rootPath = Path.GetDirectoryName(directory);
+            string app = Path.Combine(directory, "栖居房屋管理系统.exe");
+            try
+            {
+                ClientStartInfo(rootPath, false);
+                throw new InvalidDataException("Missing EXE must not fall back to a browser.");
+            }
+            catch (FileNotFoundException ex)
+            {
+                CheckConsole(ex.FileName == app, "Unexpected missing client.");
+            }
+            File.WriteAllText(app, "fixture");
+            foreach (bool manage in new[] { false, true })
+            {
+                var info = ClientStartInfo(rootPath, manage);
+                CheckConsole(!info.UseShellExecute && info.FileName == app && info.WorkingDirectory == directory,
+                    "Only the packaged desktop application should be launched.");
+                CheckConsole(info.Arguments == Endpoint.Local + (manage ? " --clients" : ""), "Wrong client arguments.");
             }
         }
 
@@ -106,8 +138,9 @@ namespace Qiju
             try
             {
                 Server.CheckTray();
+                Server.CheckClient(args[0]);
                 Server.CheckFolder(args[0]);
-                Console.WriteLine("OK: close to tray, exit, restricted folder and inherited read-only access.");
+                Console.WriteLine("OK: build-specific console, desktop launch, tray, restricted folder and inherited read-only access.");
                 return 0;
             }
             catch (Exception ex)

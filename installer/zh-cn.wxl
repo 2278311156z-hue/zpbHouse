@@ -6,7 +6,7 @@
   <String Id="InstallDirDlgDescription">建议使用默认位置，或选择仅管理员可写的本机目录。</String>
   <String Id="InstallDirDlgFolderLabel">程序将安装在此目录下的 HouseServer 文件夹中。业务数据和备份单独保存，卸载时保留。</String>
   <String Id="VerifyReadyDlgInstallTitle">{\WixUI_Font_Title}准备安装</String>
-  <String Id="VerifyReadyDlgInstallText">将创建桌面和开始菜单快捷方式，并启动栖居后台服务。&#13;&#10;&#13;&#10;数据和备份保存在 [CommonAppDataFolder]QijuHouse。&#13;&#10;&#13;&#10;升级会短暂停服，请先通知员工保存工作并退出客户端。</String>
+  <String Id="VerifyReadyDlgInstallText">安装后将创建快捷方式并启动后台服务。&#13;&#10;&#13;&#10;数据保存在 [CommonAppDataFolder]QijuHouse。当前安装账号可只读访问其中的备份目录。&#13;&#10;&#13;&#10;升级会短暂停服。请先保存工作，退出客户端和托盘中的服务端控制台。</String>
   <String Id="VerifyReadyDlgRemoveText">将停止服务并移除程序和快捷方式。房源、用户、照片、租约、软件授权和备份仍保留在本机。&#13;&#10;&#13;&#10;请先通知员工保存工作，并退出所有客户端。</String>
   <String Id="ProgressDlgTextInstalling">安装完成后，栖居服务将自动启动。请稍候。</String>
   <String Id="ProgressDlgTextRemoving">正在卸载程序，业务数据和备份将保留在本机。请稍候。</String>

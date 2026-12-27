@@ -29,7 +29,7 @@ namespace Qiju
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool created;
-            using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Qiju.HouseServer.9280", out created))
+            using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationSignal, out created))
             {
                 if (!created)
                 {
@@ -190,17 +190,34 @@ namespace Qiju
             catch { MessageBox.Show(this, "剪贴板暂时不可用，请手动输入内网地址。", Text); }
         }
 
+        static ProcessStartInfo ClientStartInfo(string serverRoot, bool manage)
+        {
+            string directory = Path.Combine(serverRoot, "client");
+            string app = Path.Combine(directory, "栖居房屋管理系统.exe");
+            if (!File.Exists(app))
+                throw new FileNotFoundException("未找到桌面客户端，请修复安装或重新解压完整服务端。\n" + app, app);
+            return new ProcessStartInfo(app, Endpoint.Local + (manage ? " --clients" : ""))
+            {
+                WorkingDirectory = directory,
+                UseShellExecute = false
+            };
+        }
+
         void OpenClient(object sender, EventArgs args)
         {
             try
             {
-                var app = Path.Combine(root, "client", "栖居房屋管理系统.exe");
-                if (File.Exists(app))
-                    Process.Start(app, Endpoint.Local + (sender == manageClients ? " --clients" : ""));
-                else
-                    Process.Start(new ProcessStartInfo(Endpoint.Local) { UseShellExecute = true });
+                var start = ClientStartInfo(root, sender == manageClients);
+                using (Process client = Process.Start(start))
+                {
+                    if (client == null)
+                        throw new InvalidOperationException("客户端未启动，请检查安装是否完整。");
+                }
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "无法打开桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         bool ConfirmStop()

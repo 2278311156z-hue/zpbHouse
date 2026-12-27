@@ -27,7 +27,7 @@ $argsCsc = @('/nologo',"/platform:$Architecture",'/codepage:65001','/optimize+',
     "$project\installer\ServicePower.cs")
 & $compiler /target:winexe "/out:$root\Qiju.Service.exe" @argsCsc
 if ($LASTEXITCODE) { throw 'Could not compile Windows service.' }
-& $compiler /target:exe /main:Qiju.HostTest "/out:$root\Test.exe" @argsCsc "$PSScriptRoot\HostTest.cs"
+& $compiler /target:exe /reference:System.IO.Compression.dll /main:Qiju.HostTest "/out:$root\Test.exe" @argsCsc "$PSScriptRoot\HostTest.cs"
 if ($LASTEXITCODE) { throw 'Could not compile service test.' }
 & "$root\Test.exe" $data
 if ($LASTEXITCODE) {

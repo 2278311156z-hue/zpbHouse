@@ -110,7 +110,7 @@ New-HouseIcon -Destination $ClientIcon
 New-HouseIcon -Destination $ServerIcon -Server
 if ($IconsOnly) { return }
 
-$null = New-Item -ItemType Directory -Path $ServerDir,$ClientDir -Force
+$null = New-Item -ItemType Directory -Path $ServerDir -Force
 if (-not (Test-Path -LiteralPath $SdkZip)) {
     $url = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$Version/microsoft.web.webview2.$Version.nupkg"
     Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $SdkZip
@@ -122,9 +122,9 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 if (-not (Test-Path -LiteralPath $Sdk)) {
     [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $SdkZip).ProviderPath, $Sdk)
 }
-$Common = @('/nologo','/platform:anycpu','/target:winexe','/codepage:65001','/optimize+','/warnaserror+',
+$Common = @('/nologo','/target:winexe','/codepage:65001','/optimize+','/warnaserror+',
     "/win32manifest:$PSScriptRoot\Desktop.manifest",'/reference:System.Web.Extensions.dll','/reference:System.Security.dll')
-& $Compiler @Common "/win32icon:$ServerIcon" "/resource:$Cache\QijuServer.png,Qiju.Header.png" "/out:$ServerDir\栖居房屋管理服务端.exe" "$PSScriptRoot\Shortcut.cs" "$PSScriptRoot\Common.cs" "$PSScriptRoot\Server.cs" "$PSScriptRoot\Server.Portable.cs"
+& $Compiler @Common '/platform:anycpu' "/win32icon:$ServerIcon" "/resource:$Cache\QijuServer.png,Qiju.Header.png" "/out:$ServerDir\栖居房屋管理服务端.exe" "$PSScriptRoot\Shortcut.cs" "$PSScriptRoot\Common.cs" "$PSScriptRoot\Server.cs" "$PSScriptRoot\Server.Portable.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居房屋管理服务端.exe.' }
 . "$PSScriptRoot\ClientBundle.ps1"
 $signer = Get-HousePublisher
@@ -146,11 +146,33 @@ $Lib = Join-Path $Sdk 'lib\net462'
 $Core = Join-Path $Lib 'Microsoft.Web.WebView2.Core.dll'
 $Forms = Join-Path $Lib 'Microsoft.Web.WebView2.WinForms.dll'
 $ClientSources = & "$PSScriptRoot\ClientSources.ps1"
-& $Compiler @Common '/reference:System.IO.Compression.dll' "/resource:$Sdk\runtimes\win-x86\native\WebView2Loader.dll,Qiju.Loader.x86" "/resource:$PublicFile,Qiju.Publisher" "/resource:$BuildFile,Qiju.Build" "/win32icon:$ClientIcon" "/resource:$Cache\Qiju.png,Qiju.Header.png" "/reference:$Core" "/reference:$Forms" "/out:$ClientDir\栖居房屋管理系统.exe" @ClientSources
-if ($LASTEXITCODE -ne 0) { throw 'Could not compile 栖居房屋管理系统.exe.' }
-Copy-Item -LiteralPath $Core,$Forms,"$Sdk\runtimes\win-x64\native\WebView2Loader.dll" -Destination $ClientDir -Force
-Copy-Item -LiteralPath "$Sdk\LICENSE.txt" -Destination "$ClientDir\WebView2-LICENSE.txt" -Force
-Copy-Item -LiteralPath "$Sdk\NOTICE.txt" -Destination "$ClientDir\WebView2-NOTICE.txt" -Force
-New-HouseClientBundle -Destination $destination
+
+function New-HouseDesktopClient {
+    param(
+        [ValidateSet('anycpu','x86')][string]$Platform,
+        [string]$OutputDirectory,
+        [string]$Bundle
+    )
+    $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
+    $loader = if ($Platform -eq 'x86') { 'win-x86' } else { 'win-x64' }
+    $options = @(
+        "/platform:$Platform", '/reference:System.IO.Compression.dll',
+        "/resource:$Sdk\runtimes\win-x86\native\WebView2Loader.dll,Qiju.Loader.x86",
+        "/resource:$PublicFile,Qiju.Publisher", "/resource:$BuildFile,Qiju.Build",
+        "/win32icon:$ClientIcon", "/resource:$Cache\Qiju.png,Qiju.Header.png",
+        "/reference:$Core", "/reference:$Forms", "/out:$OutputDirectory\栖居房屋管理系统.exe"
+    )
+    & $Compiler @Common @options @ClientSources
+    if ($LASTEXITCODE -ne 0) { throw "Could not compile $Platform 栖居房屋管理系统.exe." }
+    Copy-Item -LiteralPath $Core,$Forms,"$Sdk\runtimes\$loader\native\WebView2Loader.dll" -Destination $OutputDirectory -Force
+    Copy-Item -LiteralPath "$Sdk\LICENSE.txt" -Destination "$OutputDirectory\WebView2-LICENSE.txt" -Force
+    Copy-Item -LiteralPath "$Sdk\NOTICE.txt" -Destination "$OutputDirectory\WebView2-NOTICE.txt" -Force
+    New-HouseClientBundle -ClientDirectory $OutputDirectory -Destination $Bundle
+}
+
+# 两种客户端共享构建号和更新协议。升级测试包保持通用，不能覆盖任一正式包。
+New-HouseDesktopClient -Platform anycpu -OutputDirectory $ClientDir -Bundle $destination
 if ($UpgradeSample) { Get-Item -LiteralPath $destination | Select-Object FullName,Length; return }
-Get-Item -LiteralPath "$ServerDir\栖居房屋管理服务端.exe","$ClientDir\栖居房屋管理系统.exe" | Select-Object FullName,Length
+$x86Client = Join-Path $PSScriptRoot 'dist\HouseClient-x86'
+New-HouseDesktopClient -Platform x86 -OutputDirectory $x86Client -Bundle "$x86Client.zip"
+Get-Item -LiteralPath "$ServerDir\栖居房屋管理服务端.exe","$ClientDir\栖居房屋管理系统.exe","$x86Client\栖居房屋管理系统.exe" | Select-Object FullName,Length

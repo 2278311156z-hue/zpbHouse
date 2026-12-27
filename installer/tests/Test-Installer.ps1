@@ -12,7 +12,8 @@ $ErrorActionPreference = 'Stop'
 $isX86 = $Architecture -eq 'x86'
 if (!$Zip) {
     $work = if ($isX86) { 'msi-build-x86' } else { 'msi-build' }
-    $archive = "HouseServer-Windows-$Architecture.zip"
+    $label = if ($isX86) { 'x32' } else { 'x64' }
+    $archive = "HouseServer-Windows-$label.zip"
     $Zip = Join-Path $PSScriptRoot "..\..\.tools\$work\$archive"
     if (!(Test-Path -LiteralPath $Zip)) { $Zip = Join-Path $PSScriptRoot "..\..\release\$archive" }
 }
@@ -138,6 +139,16 @@ try {
         }
         $previous = $sequence[$action]
     }
+    # 只在交互安装和覆盖升级时向安装账号授予备份目录只读权限，不能扩展到数据库。
+    $grant = $custom.GrantBackupRead
+    $grantCommand = '"[{0}]icacls.exe" "[CommonAppDataFolder]QijuHouse\backups" /grant *[UserSID]:(OI)(CI)R /L' -f $systemFolder
+    if ($custom.SetGrantBackupRead.Target -cne $grantCommand -or $grant.Type -ne 0xC41 -or
+        $grant.Source -cne 'WixCA' -or $grant.Target -cne $quietExec -or
+        $conditions.GrantBackupRead -cne 'NOT Installed AND UILevel = 5 AND UserSID AND $Service=3' -or
+        !($sequence.StartServices -lt $sequence.SetGrantBackupRead -and
+          $sequence.SetGrantBackupRead -lt $sequence.GrantBackupRead -and $sequence.GrantBackupRead -lt $sequence.InstallFinalize)) {
+        throw 'Invalid setup backup permission scope, user or timing.'
+    }
     $upgrade = @(Read-MsiTable Upgrade | Where-Object UpgradeCode -eq $props.UpgradeCode)
     if ($props.UpgradeCode -ne '{14FE9063-B857-47BD-948E-A42CD7EC7D6C}' -or
         !($upgrade | Where-Object { $_.ActionProperty -eq 'WIX_UPGRADE_DETECTED' -and $_.VersionMax -eq $props.ProductVersion }) -or
@@ -248,6 +259,7 @@ try {
     foreach ($binary in 'Qiju.Service.exe','栖居房屋管理服务端.exe','runtime/bin/java.exe','runtime/bin/server/jvm.dll') {
         Assert-ServerMachine (Join-Path $app $files[$binary])
     }
+    Assert-ServerMachine (Join-Path $app $files['client/WebView2Loader.dll'])
     $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
     $checked = 0
     try {

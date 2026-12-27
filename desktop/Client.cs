@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 
@@ -98,7 +97,11 @@ namespace Qiju
                             return;
                     }
                 }
-                catch (Exception ex) { Fallback(server, ex); return; }
+                catch (Exception ex)
+                {
+                    ReportStartupFailure(ex);
+                    return;
+                }
                 ManageClients = false;
                 direct = false;
             }
@@ -141,17 +144,10 @@ namespace Qiju
             }
         }
 
-        internal static void Fallback(Uri server, Exception exception)
+        internal static void ReportStartupFailure(Exception exception)
         {
-            if (MessageBox.Show("未能初始化桌面视图，请检查 Microsoft Edge WebView2 运行时。\n"
-                + exception.Message + "\n\n现在使用默认浏览器打开房管服务吗？", "栖居房屋管理系统",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
-                return;
-            try
-            {
-                Process.Start(new ProcessStartInfo(server.AbsoluteUri) { UseShellExecute = true });
-            }
-            catch { MessageBox.Show("请在浏览器中打开 " + server.AbsoluteUri); }
+            MessageBox.Show("桌面客户端启动失败，请检查程序是否完整，并安装或修复 Microsoft Edge WebView2 运行时后重试。\n\n"
+                + exception.Message, "栖居房屋管理系统", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 }
