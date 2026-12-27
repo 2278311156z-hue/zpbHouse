@@ -2,22 +2,17 @@ package io.zpb.house;
 
 import io.zpb.license.LicenseClient;
 import io.zpb.license.LicenseClients;
-import io.zpb.license.LicenseException;
 import io.zpb.license.LicenseKeys;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.context.annotation.Bean;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
 @EnableScheduling
@@ -27,7 +22,9 @@ public class Application {
 
     private static boolean readEdition() {
         try {
-            return switch (new ClassPathResource("edition.txt").getContentAsString(StandardCharsets.US_ASCII).trim()) {
+            return switch (new ClassPathResource("edition.txt")
+                    .getContentAsString(StandardCharsets.US_ASCII)
+                    .trim()) {
                 case "demo" -> true;
                 case "prod" -> false;
                 default -> throw new IllegalStateException("请检查房管服务构建模式");
@@ -51,7 +48,8 @@ public class Application {
     private static void watchLauncher() {
         try (var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             String line;
-            while ((line = input.readLine()) != null && !line.replace("\uFEFF", "").trim().equals("STOP")) {
+            while ((line = input.readLine()) != null
+                    && !line.replace("\uFEFF", "").trim().equals("STOP")) {
                 // 忽略与停服无关的内容。
             }
         } catch (IOException ignored) {
@@ -71,19 +69,8 @@ public class Application {
         if (!pem.exists()) throw new IllegalStateException("缺少正式或演示公钥 main.pub.pem，请检查打包参数");
         var key = LicenseKeys.parsePem(pem.getContentAsString(StandardCharsets.US_ASCII));
         var directory = db.dir().resolve("license");
-        return DEMO ? LicenseClients.open("house-manager-demo", directory, Map.of("main", key))
+        return DEMO
+                ? LicenseClients.open("house-manager-demo", directory, Map.of("main", key))
                 : LicenseClients.openForDevice("house-manager", directory, Map.of("main", key));
-    }
-}
-
-@Component
-record LicenseCheckpoint(LicenseClient client) {
-    @Scheduled(initialDelay = 60_000, fixedRate = 60_000)
-    public void save() {
-        try {
-            client.checkpoint();
-        } catch (LicenseException ex) {
-            LoggerFactory.getLogger(LicenseCheckpoint.class).warn("授权状态落盘失败，将重试 [{}]", ex.code());
-        }
     }
 }

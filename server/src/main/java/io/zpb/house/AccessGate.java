@@ -7,12 +7,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
-import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.json.JsonMapper;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,16 +15,24 @@ import java.sql.SQLException;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.json.JsonMapper;
 
 /** HTTP 入口统一处理内网来源、会话、授权及 CSRF，默认所有未列举的业务路径都受保护。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
 final class AccessGate extends OncePerRequestFilter {
     private static final Set<String> PUBLIC = Set.of(
-            "GET /api/session", "POST /api/login", "POST /api/logout", "POST /api/setup",
+            "GET /api/session",
+            "POST /api/login",
+            "POST /api/logout",
+            "POST /api/setup",
             "POST /api/client-release/heartbeat");
-    private static final Set<String> LICENSE = Set.of(
-            "GET /api/license/status", "GET /api/license/info", "POST /api/license/activate");
+    private static final Set<String> LICENSE =
+            Set.of("GET /api/license/status", "GET /api/license/info", "POST /api/license/activate");
     private static final SecureRandom RANDOM = new SecureRandom();
     private final Accounts accounts;
     private final LicenseClient licenses;
@@ -56,8 +58,8 @@ final class AccessGate extends OncePerRequestFilter {
     }
 
     static Accounts.Ticket ticket(HttpServletRequest req) {
-        if (req.getSession(false) instanceof HttpSession session &&
-                session.getAttribute("ticket") instanceof Accounts.Ticket current) return current;
+        if (req.getSession(false) instanceof HttpSession session
+                && session.getAttribute("ticket") instanceof Accounts.Ticket current) return current;
         throw new ApiError(401, "请重新登录");
     }
 
@@ -72,8 +74,8 @@ final class AccessGate extends OncePerRequestFilter {
         boolean local = Lan.local(req.getRemoteAddr());
         boolean sameLan = lan.lanAvailable() && lan.allows(req.getRemoteAddr());
         String host = req.getServerName();
-        if ((local && (Lan.local(host) || "localhost".equalsIgnoreCase(host) || "[::1]".equals(host))) ||
-                (sameLan && lan.host().equals(host) && lan.host().equals(req.getLocalAddr()))) return;
+        if ((local && (Lan.local(host) || "localhost".equalsIgnoreCase(host) || "[::1]".equals(host)))
+                || (sameLan && lan.host().equals(host) && lan.host().equals(req.getLocalAddr()))) return;
         throw new ApiError(403, "请通过房管服务器显示的内网地址访问");
     }
 
@@ -84,8 +86,11 @@ final class AccessGate extends OncePerRequestFilter {
         }
         var session = req.getSession(false);
         String supplied = req.getHeader("X-CSRF-TOKEN");
-        if (session == null || !(session.getAttribute("csrf") instanceof String expected) || supplied == null
-                || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8))) {
+        if (session == null
+                || !(session.getAttribute("csrf") instanceof String expected)
+                || supplied == null
+                || !MessageDigest.isEqual(
+                        expected.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8))) {
             throw new ApiError(403, "CSRF_INVALID", "页面已过期，请刷新后重试");
         }
     }
@@ -95,9 +100,15 @@ final class AccessGate extends OncePerRequestFilter {
         String path = req.getRequestURI();
         String action = req.getMethod() + " " + path;
         boolean safe = "GET".equals(req.getMethod()) || "HEAD".equals(req.getMethod());
-        if (safe && (path.equals("/client") || path.equals("/client/HouseClient.zip") || path.equals("/client/download.zip") ||
-                path.equals("/") || path.equals("/index.html") || path.equals("/favicon.ico") ||
-                path.equals("/favicon.svg") || path.matches("/assets/[A-Za-z0-9_-][A-Za-z0-9._-]*"))) return;
+        if (safe
+                && (path.equals("/client")
+                        || path.equals("/client/HouseClient.zip")
+                        || path.equals("/client/download.zip")
+                        || path.equals("/")
+                        || path.equals("/index.html")
+                        || path.equals("/favicon.ico")
+                        || path.equals("/favicon.svg")
+                        || path.matches("/assets/[A-Za-z0-9_-][A-Za-z0-9._-]*"))) return;
         if ("POST /api/setup".equals(action) && !Lan.local(req.getRemoteAddr())) {
             throw new ApiError(403, "请在服务器本机完成首次设置");
         }
@@ -136,9 +147,11 @@ final class AccessGate extends OncePerRequestFilter {
         res.setHeader("X-Frame-Options", "DENY");
         res.setHeader("Referrer-Policy", "no-referrer");
         res.setHeader("Cache-Control", "no-store");
-        res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; "
-                + "font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; "
-                + "frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+        res.setHeader(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' blob: data:; "
+                        + "font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; "
+                        + "frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
         try {
             verify(req);
         } catch (ApiError e) {

@@ -1,5 +1,13 @@
 package io.zpb.house;
 
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,17 +18,10 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.sql.SQLException;
-import java.time.Duration;
-import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.*;
-
 final class BackupTest {
-    @TempDir Path temp;
+    @TempDir
+    Path temp;
+
     private Db db;
     private BackupFiles backups;
     private final String photoId = UUID.randomUUID().toString();
@@ -34,25 +35,40 @@ final class BackupTest {
         return req;
     }
 
-    @AfterEach void clear() { RequestContextHolder.resetRequestAttributes(); }
+    @AfterEach
+    void clear() {
+        RequestContextHolder.resetRequestAttributes();
+    }
 
-    @BeforeEach void setup() throws Exception {
+    @BeforeEach
+    void setup() throws Exception {
         db = new Db(temp.toString());
         var store = new HouseStore(db);
-        request(true,true);
+        request(true, true);
         try (var c = db.open()) {
-            HouseStore.update(c, "INSERT INTO users(name,phone,password_hash,admin,created_at) VALUES('A','18000000001','-',1,0)");
+            HouseStore.update(
+                    c,
+                    "INSERT INTO users(name,phone,password_hash,admin,created_at) VALUES('A','18000000001','-',1,0)");
         }
-        store.save(null, JsonMapper.builder().build().readValue("""
+        store.save(
+                null,
+                JsonMapper.builder()
+                        .build()
+                        .readValue(
+                                """
                 {"district":"碑林区","community":"备份测试小区","building":"1","room":"302",
                  "unit":"1","address":"示例路3号","floor":3,
                  "area":99,"bedrooms":2,"owners":[{"name":"郑先生","phone":"18000000001"}]}
-                """, HouseForm.class));
+                """,
+                                HouseForm.class));
         var photos = Files.createDirectory(temp.resolve("photos"));
         full = Files.writeString(photos.resolve(photoId + ".jpg"), "full");
         thumb = Files.writeString(photos.resolve(photoId + "-thumb.jpg"), "thumb");
         try (var c = db.open()) {
-            HouseStore.update(c, "INSERT INTO house_photos(house_id,storage_key,category,position,uploader_id) VALUES(1,?,'其他',1,1)", photoId);
+            HouseStore.update(
+                    c,
+                    "INSERT INTO house_photos(house_id,storage_key,category,position,uploader_id) VALUES(1,?,'其他',1,1)",
+                    photoId);
         }
         backups = new BackupFiles(db);
     }
@@ -62,23 +78,29 @@ final class BackupTest {
     }
 
     private void rename(String name) throws SQLException {
-        try (var c = db.open()) { HouseStore.update(c, "UPDATE users SET name=? WHERE id=1", name); }
+        try (var c = db.open()) {
+            HouseStore.update(c, "UPDATE users SET name=? WHERE id=1", name);
+        }
     }
 
     private String name() throws SQLException {
-        try (var c = db.open(); var s = c.createStatement();
-             var r = s.executeQuery("SELECT name FROM users WHERE id=1")) {
+        try (var c = db.open();
+                var s = c.createStatement();
+                var r = s.executeQuery("SELECT name FROM users WHERE id=1")) {
             assertTrue(r.next());
             return r.getString(1);
         }
     }
 
-    @Test void snapshotReadsCommittedWalAndRestoresPhotosAccountsAndSafetyCopyOnlyOnce() throws Exception {
-        var license = Files.writeString(Files.createDirectory(temp.resolve("license")).resolve("state"), "license");
+    @Test
+    void snapshotReadsCommittedWalAndRestoresPhotosAccountsAndSafetyCopyOnlyOnce() throws Exception {
+        var license =
+                Files.writeString(Files.createDirectory(temp.resolve("license")).resolve("state"), "license");
         var config = Files.writeString(temp.resolve("instance.id"), "original");
         BackupFiles.Item item;
-        try (var keepWal = db.open(); var q = keepWal.createStatement();
-             var reader = q.executeQuery("SELECT name FROM users")) {
+        try (var keepWal = db.open();
+                var q = keepWal.createStatement();
+                var reader = q.executeQuery("SELECT name FROM users")) {
             assertTrue(reader.next());
             rename("WAL");
             assertTrue(Files.exists(temp.resolve("house.db-wal")));
@@ -87,9 +109,9 @@ final class BackupTest {
         var copy = temp.resolve("backups").resolve(item.id());
         assertFalse(Files.exists(copy.resolve("license")));
         assertFalse(Files.isSameFile(full, copy.resolve("photos").resolve(full.getFileName())));
-        Files.writeString(license,"real");
-        Files.writeString(config,"updated");
-        Files.writeString(full,"changed");
+        Files.writeString(license, "real");
+        Files.writeString(config, "updated");
+        Files.writeString(full, "changed");
         Files.delete(thumb);
         rename("Before");
         backups.prepare(item.id());
@@ -103,7 +125,10 @@ final class BackupTest {
         assertEquals("updated", Files.readString(config));
         assertEquals(1, new HouseStore(db).get(1).photos().size());
         assertFalse(backups.hasPending());
-        var safety = backups.list().stream().filter(x -> x.kind().equals("safety")).findFirst().orElseThrow();
+        var safety = backups.list().stream()
+                .filter(x -> x.kind().equals("safety"))
+                .findFirst()
+                .orElseThrow();
         backups.prepare(safety.id());
         db = new Db(temp.toString());
         assertEquals("Before", name());
@@ -113,33 +138,39 @@ final class BackupTest {
         assertEquals("Next", name());
     }
 
-    @Test void incompleteOrCorruptSnapshotCannotOverwriteLiveData() throws Exception {
+    @Test
+    void incompleteOrCorruptSnapshotCannotOverwriteLiveData() throws Exception {
         var item = manual();
         var dir = temp.resolve("backups").resolve(item.id());
         rename("Current");
         assertThrows(IOException.class, () -> backups.prepare("../house.db"));
         backups.prepare(item.id());
-        Files.writeString(dir.resolve("photos").resolve(full.getFileName()),"bad");
+        Files.writeString(dir.resolve("photos").resolve(full.getFileName()), "bad");
         db = new Db(temp.toString());
         assertTrue(db.restoreResult.startsWith("恢复失败"));
         assertEquals("Current", name());
-        assertEquals("full",Files.readString(full));
+        assertEquals("full", Files.readString(full));
         assertFalse(backups.hasPending());
         assertThrows(IOException.class, () -> backups.prepare(item.id()));
-        Files.writeString(dir.resolve("house.db"),"bad");
+        Files.writeString(dir.resolve("house.db"), "bad");
         assertThrows(IOException.class, () -> backups.prepare(item.id()));
         Files.delete(thumb);
-        assertThrows(IOException.class,this::manual);
-        assertEquals(1,backups.list().size());
+        assertThrows(IOException.class, this::manual);
+        assertEquals(1, backups.list().size());
     }
 
-    @Test void restoresLeasesPaymentsAndAddressHistoryAsOneSnapshot() throws Exception {
+    @Test
+    void restoresLeasesPaymentsAndAddressHistoryAsOneSnapshot() throws Exception {
         try (var c = db.open()) {
-            HouseStore.update(c, """
+            HouseStore.update(
+                    c,
+                    """
                     INSERT INTO leases(house_id,tenant,phone,start_date,end_date,rent,deposit,cycle,notes,creator_id,created_at)
                     VALUES(1,'李','18000000002','2026-01-01','2026-12-31',150000,100000,1,'',1,1)
                     """);
-            HouseStore.update(c, """
+            HouseStore.update(
+                    c,
+                    """
                     INSERT INTO lease_payments(lease_id,category,delta,paid_on,note,operator_id,created_at)
                     VALUES(1,'租金',12345,'2026-01-01','',1,1)
                     """);
@@ -153,19 +184,23 @@ final class BackupTest {
         }
         backups.prepare(item.id());
         db = new Db(temp.toString());
-        try (var c = db.open(); var s = c.createStatement(); var result = s.executeQuery("""
+        try (var c = db.open();
+                var s = c.createStatement();
+                var result = s.executeQuery(
+                        """
                 SELECT l.rent,p.delta,d.name FROM leases l JOIN lease_payments p ON p.lease_id=l.id
                   JOIN house_history h ON h.house_id=l.house_id JOIN house_index i ON i.id=l.house_id
                   JOIN address_community d ON i.community_id=d.id
                 """)) {
             assertTrue(result.next());
-            assertEquals(150000,result.getInt(1));
-            assertEquals(12345,result.getInt(2));
-            assertEquals("备份测试小区",result.getString(3));
+            assertEquals(150000, result.getInt(1));
+            assertEquals(12345, result.getInt(2));
+            assertEquals("备份测试小区", result.getString(3));
         }
     }
 
-    @Test void automaticRetentionDoesNotRemoveManualOrQueuedRecovery() throws Exception {
+    @Test
+    void automaticRetentionDoesNotRemoveManualOrQueuedRecovery() throws Exception {
         var chosen = manual();
         long time = System.currentTimeMillis();
         for (int i = 0; i < 9; i++) {
@@ -175,7 +210,10 @@ final class BackupTest {
         }
         assertEquals(8, backups.list().size());
         assertTrue(backups.list().contains(chosen));
-        var selected = backups.list().stream().filter(x -> x.kind().equals("auto")).findFirst().orElseThrow();
+        var selected = backups.list().stream()
+                .filter(x -> x.kind().equals("auto"))
+                .findFirst()
+                .orElseThrow();
         backups.prepare(selected.id());
         backups.daily(time);
         assertEquals(selected.id(), backups.pendingId());
@@ -184,28 +222,38 @@ final class BackupTest {
         assertEquals("", new Db(temp.toString()).restoreResult);
     }
 
-    @Test void onlyLocalAdminMayRestoreAndPendingModeRejectsNewWrites() throws Exception {
+    @Test
+    void onlyLocalAdminMayRestoreAndPendingModeRejectsNewWrites() throws Exception {
         var api = new BackupApi(db);
         var item = manual();
-        var employee = request(false,true);
-        assertEquals(403, assertThrows(ApiError.class,api::state).http());
-        assertEquals(403, assertThrows(ApiError.class,api::create).http());
-        assertEquals(403, assertThrows(ApiError.class,()->api.restore(item.id(), employee)).http());
-        var remoteAdmin = request(true,false);
+        var employee = request(false, true);
+        assertEquals(403, assertThrows(ApiError.class, api::state).http());
+        assertEquals(403, assertThrows(ApiError.class, api::create).http());
+        assertEquals(
+                403,
+                assertThrows(ApiError.class, () -> api.restore(item.id(), employee))
+                        .http());
+        var remoteAdmin = request(true, false);
         assertEquals(1, api.state().items().size());
-        assertEquals(403, assertThrows(ApiError.class,()->api.restore(item.id(), remoteAdmin)).http());
-        assertEquals(403, assertThrows(ApiError.class,()->api.cancel(remoteAdmin)).http());
-        var local = request(true,true);
-        assertEquals(404,assertThrows(ApiError.class,()->api.restore("bad",local)).http());
+        assertEquals(
+                403,
+                assertThrows(ApiError.class, () -> api.restore(item.id(), remoteAdmin))
+                        .http());
+        assertEquals(
+                403, assertThrows(ApiError.class, () -> api.cancel(remoteAdmin)).http());
+        var local = request(true, true);
+        assertEquals(
+                404,
+                assertThrows(ApiError.class, () -> api.restore("bad", local)).http());
         api.restore(item.id(), local);
         await(api);
         assertTrue(api.pending());
-        assertEquals(409,assertThrows(ApiError.class,api::create).http());
+        assertEquals(409, assertThrows(ApiError.class, api::create).http());
         var gate = new BackupWriteGate(api);
         var response = new MockHttpServletResponse();
         local.setRequestURI("/api/houses");
         local.setMethod("POST");
-        gate.doFilter(local, response, (req,res)->fail("不应执行写入"));
+        gate.doFilter(local, response, (req, res) -> fail("不应执行写入"));
         assertEquals(409, response.getStatus());
         api.cancel(local);
         assertFalse(api.pending());

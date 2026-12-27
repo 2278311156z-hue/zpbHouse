@@ -1,7 +1,9 @@
 package io.zpb.house;
 
-import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
+import static io.zpb.house.HouseStore.activeHouse;
+import static io.zpb.house.HouseStore.event;
+import static io.zpb.house.HouseStore.sql;
+import static io.zpb.house.HouseStore.update;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,11 +14,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-
-import static io.zpb.house.HouseStore.activeHouse;
-import static io.zpb.house.HouseStore.event;
-import static io.zpb.house.HouseStore.sql;
-import static io.zpb.house.HouseStore.update;
+import org.springframework.stereotype.Component;
+import org.springframework.web.multipart.MultipartFile;
 
 @Component
 final class HouseAlbum {
@@ -31,11 +30,15 @@ final class HouseAlbum {
     }
 
     private static Photo find(Connection c, long id) throws SQLException {
-        try (var query = sql(c, """
+        try (var query = sql(
+                        c,
+                        """
                 SELECT p.house_id,p.storage_key,p.cover,p.uploader_id
                 FROM house_photos p JOIN houses h ON h.id=p.house_id
                 WHERE p.id=? AND p.removed_at IS NULL AND h.deleted=0
-                """, id); var r = query.executeQuery()) {
+                """,
+                        id);
+                var r = query.executeQuery()) {
             if (!r.next()) throw new ApiError(404, "图片不存在或已移除");
             return new Photo(r.getLong(1), r.getString(2), r.getBoolean(3), r.getLong(4));
         }
@@ -59,8 +62,8 @@ final class HouseAlbum {
     private static Set<Long> existing(Connection c, long house) throws SQLException {
         activeHouse(c, house);
         var ids = new HashSet<Long>();
-        try (var query = sql(c, "SELECT id FROM house_photos WHERE house_id=? AND removed_at IS NULL",
-                house); var r = query.executeQuery()) {
+        try (var query = sql(c, "SELECT id FROM house_photos WHERE house_id=? AND removed_at IS NULL", house);
+                var r = query.executeQuery()) {
             while (r.next()) ids.add(r.getLong(1));
         }
         return ids;
@@ -83,11 +86,19 @@ final class HouseAlbum {
             HouseImages.process(upload, full, thumb);
             store.tx(true, c -> {
                 boolean first = isFirst(c, house);
-                update(c, """
+                update(
+                        c,
+                        """
                         INSERT INTO house_photos(house_id,storage_key,category,position,cover,uploader_id)
                         SELECT ?,?,?,COALESCE(max(position),0)+1,?,? FROM house_photos
                         WHERE house_id=? AND removed_at IS NULL
-                        """, house, key, category, first ? 1 : 0, Actor.current().id(), house);
+                        """,
+                        house,
+                        key,
+                        category,
+                        first ? 1 : 0,
+                        Actor.current().id(),
+                        house);
                 event(c, house, "上传照片");
                 return null;
             });
@@ -106,15 +117,17 @@ final class HouseAlbum {
         var actor = Actor.current();
         store.tx(true, c -> {
             Photo photo = find(c, id);
-            if (!actor.admin() && actor.id() != photo.uploader)
-                throw new ApiError(403, "只能移除自己上传的照片");
+            if (!actor.admin() && actor.id() != photo.uploader) throw new ApiError(403, "只能移除自己上传的照片");
             update(c, "UPDATE house_photos SET removed_at=?,cover=0 WHERE id=?", System.currentTimeMillis(), id);
             if (photo.cover) {
-                update(c, """
+                update(
+                        c,
+                        """
                         UPDATE house_photos SET cover=1 WHERE id=(
                             SELECT id FROM house_photos WHERE house_id=? AND removed_at IS NULL
                             ORDER BY position,id LIMIT 1)
-                        """, photo.house);
+                        """,
+                        photo.house);
             }
             event(c, photo.house, "移除照片 #" + id);
             return null;

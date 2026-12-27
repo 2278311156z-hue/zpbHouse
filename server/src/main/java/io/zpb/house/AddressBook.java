@@ -1,6 +1,7 @@
 package io.zpb.house;
 
-import org.springframework.core.io.ClassPathResource;
+import static io.zpb.house.HouseStore.sql;
+import static io.zpb.house.HouseStore.update;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -11,27 +12,30 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.zip.CRC32;
-
-import static io.zpb.house.HouseStore.sql;
-import static io.zpb.house.HouseStore.update;
+import org.springframework.core.io.ClassPathResource;
 
 /** 字典与房源共用一个事务。房屋档案保留原来可独立读取的 JSON，检索索引关联稳定的小区 ID。 */
 final class AddressBook {
     record District(long id, String name, boolean builtin) {}
-    record Community(long id, long districtId, String name, boolean builtin,
-                     long count, long archived, long version) {}
+
+    record Community(long id, long districtId, String name, boolean builtin, long count, long archived, long version) {}
+
     record Directory(List<District> districts, List<Community> communities, long defaultDistrictId) {}
+
     record Location(long id, String district, String community) {}
+
     private record Pair(String district, String community) {}
 
     // 只在读取时判断是否重名，原始档案、地址键和历史记录始终使用原小区名。
-    static final String HOUSE_SHARED_NAME = """
+    static final String HOUSE_SHARED_NAME =
+            """
             EXISTS(SELECT 1 FROM house_index hi JOIN address_community a ON a.id=hi.community_id
                    JOIN address_community b ON b.name_key=a.name_key AND b.id<>a.id
                    WHERE hi.id=h.id) AS shared_name
             """;
     // 对复制自列表的完整名称做精确查找，不按连字符拆分可能含有连字符的地名。
-    static final String QUALIFIED_IDS = """
+    static final String QUALIFIED_IDS =
+            """
             SELECT a.id FROM address_community a JOIN address_district d ON d.id=a.district_id
             WHERE a.name_key||'-'||d.name_key=?
             """;
@@ -42,13 +46,15 @@ final class AddressBook {
     /** 在 HouseIndex 的升级事务中运行，任何一条失败都不留下半份字典。 */
     static void install(Connection c) throws SQLException {
         try (var s = c.createStatement()) {
-            s.execute("""
+            s.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS address_district(
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
                         builtin INTEGER NOT NULL DEFAULT 0)
                     """);
-            s.execute("""
+            s.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS address_community(
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         district_id INTEGER NOT NULL REFERENCES address_district(id),
@@ -56,28 +62,34 @@ final class AddressBook {
                         builtin INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1,
                         UNIQUE(district_id,name_key))
                     """);
-            s.execute("""
+            s.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS address_default(
                         user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                         district_id INTEGER NOT NULL REFERENCES address_district(id) ON DELETE CASCADE)
                     """);
-            s.execute("""
+            s.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS address_seed(
                         district_key TEXT NOT NULL, community_key TEXT NOT NULL,
                         PRIMARY KEY(district_key,community_key)) WITHOUT ROWID
                     """);
-            s.execute("""
+            s.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS address_source(
                         id INTEGER PRIMARY KEY CHECK(id=1), checksum INTEGER NOT NULL)
                     """);
             boolean linked;
-            try (var column = s.executeQuery("SELECT 1 FROM pragma_table_info('house_index') WHERE name='community_id'")) {
+            try (var column =
+                    s.executeQuery("SELECT 1 FROM pragma_table_info('house_index') WHERE name='community_id'")) {
                 linked = column.next();
             }
-            if (!linked) s.execute("ALTER TABLE house_index ADD COLUMN community_id INTEGER REFERENCES address_community(id)");
+            if (!linked)
+                s.execute("ALTER TABLE house_index ADD COLUMN community_id INTEGER REFERENCES address_community(id)");
             s.execute("CREATE INDEX IF NOT EXISTS community_by_name ON address_community(name_key)");
             s.execute("CREATE INDEX IF NOT EXISTS house_by_community ON house_index(community_id,deleted)");
-            s.execute("""
+            s.execute(
+                    """
                     CREATE INDEX IF NOT EXISTS house_unlinked ON house_index(district,community)
                     WHERE community_id IS NULL
                     """);
@@ -100,16 +112,20 @@ final class AddressBook {
         var hash = new CRC32();
         hash.update(data);
         try (var q = sql(c, "SELECT 1 FROM address_source WHERE checksum=?", hash.getValue());
-             var r = q.executeQuery()) {
+                var r = q.executeQuery()) {
             if (r.next()) return;
         }
         var seen = new HashSet<Pair>();
-        try (var q = sql(c, "SELECT district_key,community_key FROM address_seed"); var rows = q.executeQuery()) {
+        try (var q = sql(c, "SELECT district_key,community_key FROM address_seed");
+                var rows = q.executeQuery()) {
             while (rows.next()) seen.add(new Pair(rows.getString(1), rows.getString(2)));
         }
         var districts = new LinkedHashMap<String, String>();
         var additions = new LinkedHashMap<Pair, String>();
-        for (var line : new String(data, StandardCharsets.UTF_8).replaceFirst("^\uFEFF", "").lines().toList()) {
+        for (var line : new String(data, StandardCharsets.UTF_8)
+                .replaceFirst("^\uFEFF", "")
+                .lines()
+                .toList()) {
             if (line.isBlank()) continue;
             var fields = line.split("\t", -1);
             if (fields.length > 2) throw new SQLException("西安小区清单列数错误");
@@ -122,7 +138,9 @@ final class AddressBook {
             if (!seen.contains(key)) additions.putIfAbsent(key, community);
         }
         if (districts.isEmpty()) throw new SQLException("西安区县清单为空");
-        try (var insert = sql(c, """
+        try (var insert = sql(
+                c,
+                """
                 INSERT INTO address_district(name,name_key,builtin) VALUES (?,?,1)
                 ON CONFLICT(name_key) DO UPDATE SET builtin=1
                 """)) {
@@ -134,14 +152,16 @@ final class AddressBook {
             insert.executeBatch();
         }
         // 预置清单本身有跨区同名，保留原有各区候选。增量导入不能把已手录或调整过的小区重新建到别区。
-        try (var insert = sql(c, """
+        try (var insert = sql(
+                        c,
+                        """
                      INSERT INTO address_community(district_id,name,name_key,builtin)
                      SELECT (SELECT id FROM address_district WHERE name_key=?),?,?,1
                      WHERE NOT EXISTS (SELECT 1 FROM address_community
                          WHERE name_key=? AND (builtin=0 OR version>1))
                      ON CONFLICT(district_id,name_key) DO NOTHING
                      """);
-             var mark = sql(c, "INSERT INTO address_seed(district_key,community_key) VALUES(?,?)")) {
+                var mark = sql(c, "INSERT INTO address_seed(district_key,community_key) VALUES(?,?)")) {
             for (var pair : additions.entrySet()) {
                 var key = pair.getKey();
                 insert.setString(1, key.district());
@@ -164,10 +184,13 @@ final class AddressBook {
         var pairs = new ArrayList<Pair>();
         do {
             pairs.clear();
-            try (var q = sql(c, """
+            try (var q = sql(
+                            c,
+                            """
                     SELECT DISTINCT district,community FROM house_index
                     WHERE community_id IS NULL ORDER BY district,community LIMIT 256
-                    """); var r = q.executeQuery()) {
+                    """);
+                    var r = q.executeQuery()) {
                 while (r.next()) pairs.add(new Pair(r.getString(1), r.getString(2)));
             }
             for (var pair : pairs) {
@@ -179,10 +202,17 @@ final class AddressBook {
                 if (location == null || !location.district().equals(district.name())) {
                     location = insertCommunity(c, district, value, key);
                 }
-                update(c, """
+                update(
+                        c,
+                        """
                         UPDATE house_index SET community_id=?,district=?,community=?
                         WHERE community_id IS NULL AND district=? AND community=?
-                        """, location.id(), location.district(), location.community(), pair.district(), pair.community());
+                        """,
+                        location.id(),
+                        location.district(),
+                        location.community(),
+                        pair.district(),
+                        pair.community());
             }
         } while (pairs.size() == 256);
     }
@@ -197,12 +227,12 @@ final class AddressBook {
     static Directory directory(Connection c, Actor actor) throws SQLException {
         var districts = new ArrayList<District>();
         try (var q = sql(c, "SELECT id,name,builtin FROM address_district ORDER BY builtin DESC,id");
-             var r = q.executeQuery()) {
+                var r = q.executeQuery()) {
             while (r.next()) districts.add(new District(r.getLong(1), r.getString(2), r.getBoolean(3)));
         }
         long current;
         try (var q = sql(c, "SELECT district_id FROM address_default WHERE user_id=?", actor.id());
-             var r = q.executeQuery()) {
+                var r = q.executeQuery()) {
             current = r.next() ? r.getLong(1) : 0;
         }
         return new Directory(districts, communities(c, null, actor.admin()), current);
@@ -210,7 +240,7 @@ final class AddressBook {
 
     static District district(Connection c, Long id) throws SQLException {
         try (var q = sql(c, "SELECT id,name,builtin FROM address_district WHERE id=?", id);
-             var row = q.executeQuery()) {
+                var row = q.executeQuery()) {
             if (!row.next()) throw new ApiError(400, "请选择有效的区县");
             return new District(row.getLong(1), row.getString(2), row.getBoolean(3));
         }
@@ -220,21 +250,22 @@ final class AddressBook {
         String value = name(raw, false);
         String key = HouseIndex.normalize(value);
         try (var q = sql(c, "SELECT id,name,builtin FROM address_district WHERE name_key=?", key);
-             var row = q.executeQuery()) {
+                var row = q.executeQuery()) {
             if (row.next()) {
                 if (!reuse) throw new ApiError(409, "该区县已存在，请直接选择");
                 return new District(row.getLong(1), row.getString(2), row.getBoolean(3));
             }
         }
         try (var q = sql(c, "INSERT INTO address_district(name,name_key) VALUES(?,?) RETURNING id", value, key);
-             var row = q.executeQuery()) {
+                var row = q.executeQuery()) {
             if (!row.next()) throw new SQLException("未返回区县 ID");
             return new District(row.getLong(1), value, false);
         }
     }
 
     private static List<Community> communities(Connection c, Long id, boolean admin) throws SQLException {
-        String query = """
+        String query =
+                """
                 SELECT a.id,a.district_id,a.name,a.builtin,
                        (SELECT count(*) FROM house_index h WHERE h.community_id=a.id AND h.deleted=0),
                        (SELECT count(*) FROM house_index h WHERE h.community_id=a.id AND h.deleted=1),
@@ -243,10 +274,16 @@ final class AddressBook {
                 """;
         var list = new ArrayList<Community>();
         try (var q = id == null ? sql(c, query + " ORDER BY a.id") : sql(c, query + " WHERE a.id=?", id);
-             var row = q.executeQuery()) {
+                var row = q.executeQuery()) {
             while (row.next()) {
-                list.add(new Community(row.getLong(1), row.getLong(2), row.getString(3), row.getBoolean(4),
-                        row.getLong(5), admin ? row.getLong(6) : 0, row.getLong(7)));
+                list.add(new Community(
+                        row.getLong(1),
+                        row.getLong(2),
+                        row.getString(3),
+                        row.getBoolean(4),
+                        row.getLong(5),
+                        admin ? row.getLong(6) : 0,
+                        row.getLong(7)));
             }
         }
         return list;
@@ -265,13 +302,18 @@ final class AddressBook {
             throws SQLException {
         boolean qualified = acceptLabel && key.contains("-");
         String lookup = qualified ? "(a.name_key=? OR a.id IN (" + QUALIFIED_IDS + "))" : "a.name_key=?";
-        String query = """
+        String query =
+                """
                 SELECT a.id,a.name,a.district_id,d.name FROM address_community a
                 JOIN address_district d ON d.id=a.district_id
                 WHERE a.id<>? AND
-                """ + lookup + " ORDER BY a.name_key=? DESC, a.district_id=? DESC, a.id LIMIT 1";
-        Object[] args = qualified ? new Object[]{except,key,key,key,district.id()} : new Object[]{except,key,key,district.id()};
-        try (var q = sql(c, query, args); var row = q.executeQuery()) {
+                """
+                        + lookup + " ORDER BY a.name_key=? DESC, a.district_id=? DESC, a.id LIMIT 1";
+        Object[] args = qualified
+                ? new Object[] {except, key, key, key, district.id()}
+                : new Object[] {except, key, key, district.id()};
+        try (var q = sql(c, query, args);
+                var row = q.executeQuery()) {
             if (!row.next()) return null;
             return new Location(row.getLong(1), row.getString(4), row.getString(2));
         }
@@ -304,7 +346,9 @@ final class AddressBook {
             throw new ApiError(409, "该区县下已存在同名小区，请直接选择");
         }
         // 两个显示名都不能与已有的原名冲突，包括名称中本身含有连字符的旧记录。
-        for (String area : new String[]{district.name(), AddressBook.district(c, other.districtId()).name()}) {
+        for (String area : new String[] {
+            district.name(), AddressBook.district(c, other.districtId()).name()
+        }) {
             if (lookup(c, district, key + "-" + HouseIndex.normalize(area), 0, false) != null) {
                 throw new ApiError(409, "带区县后缀的小区名称已存在，请直接选择");
             }
@@ -312,10 +356,17 @@ final class AddressBook {
         return insertCommunity(c, district, other.name(), key);
     }
 
-    private static Location insertCommunity(Connection c, District district, String value, String key) throws SQLException {
-        try (var q = sql(c, """
+    private static Location insertCommunity(Connection c, District district, String value, String key)
+            throws SQLException {
+        try (var q = sql(
+                        c,
+                        """
                 INSERT INTO address_community(district_id,name,name_key) VALUES (?,?,?) RETURNING id
-                """, district.id(), value, key); var row = q.executeQuery()) {
+                """,
+                        district.id(),
+                        value,
+                        key);
+                var row = q.executeQuery()) {
             if (!row.next()) throw new SQLException("未返回小区 ID");
             return new Location(row.getLong(1), district.name(), value);
         }
@@ -331,9 +382,15 @@ final class AddressBook {
         if (district.id() == old.districtId() && value.equals(old.name())) return;
         String key = HouseIndex.normalize(value);
         existing(c, district, key, old.id(), false);
-        update(c, """
+        update(
+                c,
+                """
                 UPDATE address_community SET district_id=?,name=?,name_key=?,version=version+1 WHERE id=?
-                """, district.id(), value, key, old.id());
+                """,
+                district.id(),
+                value,
+                key,
+                old.id());
         store.relocate(c, new Location(old.id(), district.name(), value));
     }
 }

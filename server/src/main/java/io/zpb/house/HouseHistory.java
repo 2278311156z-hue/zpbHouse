@@ -17,8 +17,11 @@ import tools.jackson.databind.json.JsonMapper;
 record HouseHistory(HouseStore store) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final int LIMIT = 20;
+
     record Change(String field, String from, String to) {}
+
     record Entry(long id, String actor, String event, long time, List<Change> changes) {}
+
     record Page(List<Entry> items, boolean more) {}
 
     @GetMapping("/api/houses/{id}/history")
@@ -28,7 +31,9 @@ record HouseHistory(HouseStore store) {
             HouseStore.activeHouse(c, id);
             List<Entry> rows = new ArrayList<>();
             // “修改后”是下一次修改前的快照，末次取当前值。照片和跟进等事件不参与版本比较。
-            try (var query = HouseStore.sql(c, """
+            try (var query = HouseStore.sql(
+                            c,
+                            """
                     SELECT e.id,u.name,e.event,e.happened_at,e.previous_payload,
                         CASE WHEN e.previous_payload IS NOT NULL THEN coalesce(
                             (SELECT n.previous_payload FROM house_history n
@@ -37,14 +42,17 @@ record HouseHistory(HouseStore store) {
                             (SELECT payload FROM houses WHERE id=e.house_id)) END
                     FROM house_history e JOIN users u ON u.id=e.actor_id
                     WHERE e.house_id=? AND e.id<? ORDER BY e.id DESC LIMIT ?
-                    """, id, before == 0 ? Long.MAX_VALUE : before, LIMIT + 1);
-                 var rs = query.executeQuery()) {
+                    """,
+                            id,
+                            before == 0 ? Long.MAX_VALUE : before,
+                            LIMIT + 1);
+                    var rs = query.executeQuery()) {
                 while (rs.next()) {
                     if (rows.size() == LIMIT) return new Page(rows, true);
                     String event = rs.getString(3);
                     String actor = "租约自动生效".equals(event) ? "系统" : rs.getString(2);
-                    rows.add(new Entry(rs.getLong(1), actor, event, rs.getLong(4),
-                            changes(rs.getString(5), rs.getString(6))));
+                    rows.add(new Entry(
+                            rs.getLong(1), actor, event, rs.getLong(4), changes(rs.getString(5), rs.getString(6))));
                 }
             }
             return new Page(rows, false);
@@ -64,9 +72,9 @@ record HouseHistory(HouseStore store) {
         return changes;
     }
 
-    private static Map<String,String> fields(HouseForm h) {
-        Map<String,String> result = new LinkedHashMap<>();
-        var fields = new LinkedHashMap<String,Object>();
+    private static Map<String, String> fields(HouseForm h) {
+        Map<String, String> result = new LinkedHashMap<>();
+        var fields = new LinkedHashMap<String, Object>();
         fields.put("区县", h.district());
         fields.put("小区名称", h.community());
         fields.put("楼栋", h.building());
@@ -101,8 +109,13 @@ record HouseHistory(HouseStore store) {
             fields.put(prefix + "备注", owner.notes());
         }
         fields.put("房源备注", h.notes());
-        fields.forEach((key, value) -> result.put(key, value == null ? "" :
-                value instanceof BigDecimal amount ? amount.stripTrailingZeros().toPlainString() : value.toString()));
+        fields.forEach((key, value) -> result.put(
+                key,
+                value == null
+                        ? ""
+                        : value instanceof BigDecimal amount
+                                ? amount.stripTrailingZeros().toPlainString()
+                                : value.toString()));
         return result;
     }
 }

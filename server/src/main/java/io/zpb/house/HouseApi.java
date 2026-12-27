@@ -1,5 +1,7 @@
 package io.zpb.house;
 
+import java.sql.SQLException;
+import java.util.List;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -13,9 +15,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-
-import java.sql.SQLException;
-import java.util.List;
 
 @RestController
 @RequestMapping("/api")
@@ -63,16 +62,21 @@ record HouseApi(HouseStore store, HouseAlbum album) {
     }
 
     @PostMapping(value = "/houses/{id}/photos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    void upload(@PathVariable long id, @RequestParam MultipartFile file,
-                @RequestParam(defaultValue = "室内图") String category) throws SQLException {
+    void upload(
+            @PathVariable long id,
+            @RequestParam MultipartFile file,
+            @RequestParam(defaultValue = "室内图") String category)
+            throws SQLException {
         album.add(id, file, category);
     }
 
     @GetMapping("/photos/{id}")
     ResponseEntity<byte[]> photo(@PathVariable long id, @RequestParam(defaultValue = "false") boolean thumb)
             throws SQLException {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .contentType(MediaType.IMAGE_JPEG).body(album.read(id, thumb));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.IMAGE_JPEG)
+                .body(album.read(id, thumb));
     }
 
     @DeleteMapping("/photos/{id}")

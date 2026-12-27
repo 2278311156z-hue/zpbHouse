@@ -1,5 +1,7 @@
 package io.zpb.house;
 
+import java.sql.SQLException;
+import java.util.Map;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.ErrorResponse;
@@ -7,9 +9,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
-
-import java.sql.SQLException;
-import java.util.Map;
 
 @RestControllerAdvice
 final class ApiErrors {
@@ -38,8 +37,11 @@ final class ApiErrors {
             return business(new ApiError(409, "数据正在更新，请刷新后重试"));
         }
         // 避免在日志或响应中回显手机号、密码、授权码和原始请求内容。
-        LoggerFactory.getLogger(ApiErrors.class).error("请求处理失败 [{}] {}", error.getClass().getSimpleName(),
-                error.getStackTrace().length > 0 ? error.getStackTrace()[0] : "");
+        LoggerFactory.getLogger(ApiErrors.class)
+                .error(
+                        "请求处理失败 [{}] {}",
+                        error.getClass().getSimpleName(),
+                        error.getStackTrace().length > 0 ? error.getStackTrace()[0] : "");
         return business(new ApiError(500, "SERVER_ERROR", "服务处理失败，请检查存储空间或联系管理员"));
     }
 }

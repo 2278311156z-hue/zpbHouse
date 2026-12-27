@@ -1,12 +1,5 @@
 package io.zpb.house;
 
-import org.springframework.web.multipart.MultipartFile;
-
-import javax.imageio.IIOImage;
-import javax.imageio.ImageIO;
-import javax.imageio.ImageWriteParam;
-import javax.imageio.stream.MemoryCacheImageInputStream;
-import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.Color;
 import java.awt.RenderingHints;
 import java.awt.geom.AffineTransform;
@@ -22,6 +15,12 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.stream.MemoryCacheImageInputStream;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
+import org.springframework.web.multipart.MultipartFile;
 
 /** 对实际图片内容解码、纠正方向再重编码。只存处理后的静态图，不保留 GPS 和原始元数据。 */
 final class HouseImages {
@@ -34,8 +33,7 @@ final class HouseImages {
         if (upload.isEmpty()) throw new ApiError(400, "请选择图片");
         if (upload.getSize() > 15L * 1024 * 1024) throw new ApiError(413, "单张照片不能超过 15 MB");
         try {
-            if (!SLOT.tryAcquire(20, TimeUnit.SECONDS))
-                throw new ApiError(429, "正在处理其他图片，请稍后重试");
+            if (!SLOT.tryAcquire(20, TimeUnit.SECONDS)) throw new ApiError(429, "正在处理其他图片，请稍后重试");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ApiError(503, "图片处理被中断，请重试");
@@ -82,7 +80,7 @@ final class HouseImages {
     private static void jpeg(BufferedImage image, Path path, float quality) throws IOException {
         var writer = ImageIO.getImageWritersByFormatName("JPEG").next();
         try (var file = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW);
-             var output = new MemoryCacheImageOutputStream(file)) {
+                var output = new MemoryCacheImageOutputStream(file)) {
             var settings = writer.getDefaultWriteParam();
             settings.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
             settings.setCompressionQuality(quality);
@@ -105,16 +103,19 @@ final class HouseImages {
             g.fillRect(0, 0, width, height);
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             g.scale((double) width / (direction >= 5 ? h : w), (double) height / (direction >= 5 ? w : h));
-            g.drawImage(source, switch (direction) {
-                case 2 -> new AffineTransform(-1, 0, 0, 1, w, 0);
-                case 3 -> new AffineTransform(-1, 0, 0, -1, w, h);
-                case 4 -> new AffineTransform(1, 0, 0, -1, 0, h);
-                case 5 -> new AffineTransform(0, 1, 1, 0, 0, 0);
-                case 6 -> new AffineTransform(0, 1, -1, 0, h, 0);
-                case 7 -> new AffineTransform(0, -1, -1, 0, h, w);
-                case 8 -> new AffineTransform(0, -1, 1, 0, 0, w);
-                default -> new AffineTransform();
-            }, null);
+            g.drawImage(
+                    source,
+                    switch (direction) {
+                        case 2 -> new AffineTransform(-1, 0, 0, 1, w, 0);
+                        case 3 -> new AffineTransform(-1, 0, 0, -1, w, h);
+                        case 4 -> new AffineTransform(1, 0, 0, -1, 0, h);
+                        case 5 -> new AffineTransform(0, 1, 1, 0, 0, 0);
+                        case 6 -> new AffineTransform(0, 1, -1, 0, h, 0);
+                        case 7 -> new AffineTransform(0, -1, -1, 0, h, w);
+                        case 8 -> new AffineTransform(0, -1, 1, 0, 0, w);
+                        default -> new AffineTransform();
+                    },
+                    null);
         } finally {
             g.dispose();
         }

@@ -1,9 +1,6 @@
 package io.zpb.house;
 
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import static io.zpb.house.HouseStore.sql;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -14,17 +11,26 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
-import static io.zpb.house.HouseStore.sql;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 /** 先从紧凑索引中选取当页主键，再读取展示内容。老客户端使用的全量接口仍然可用。 */
 @RestController
 @RequestMapping("/api/houses")
 record HousePages(HouseStore store) {
-    record Page(List<HouseStore.View> items, long total, Map<String, Long> counts, int page,
-                String revision, String nextCode) {}
-    record Options(List<String> districts, List<String> communities,
-                   List<String> orientations, List<String> decorations) {}
+    record Page(
+            List<HouseStore.View> items,
+            long total,
+            Map<String, Long> counts,
+            int page,
+            String revision,
+            String nextCode) {}
+
+    record Options(
+            List<String> districts, List<String> communities, List<String> orientations, List<String> decorations) {}
+
     record Revision(String revision) {}
 
     private static final String START_ID = UUID.randomUUID().toString();
@@ -33,7 +39,7 @@ record HousePages(HouseStore store) {
 
     private static String revision(Connection c) throws SQLException {
         try (var query = c.createStatement();
-             var row = query.executeQuery("SELECT value FROM house_revision WHERE id=1")) {
+                var row = query.executeQuery("SELECT value FROM house_revision WHERE id=1")) {
             if (!row.next()) throw new SQLException("缺少房源修订标识");
             return START_ID + "-" + LocalDate.now(ZONE) + "-" + row.getLong(1);
         }
@@ -42,7 +48,7 @@ record HousePages(HouseStore store) {
     private static String nextCode(Connection c) throws SQLException {
         // 只做预览，不写入或保留编号。多台电脑同时建档以实际 INSERT 返回的编号为准。
         try (var q = c.createStatement();
-             var r = q.executeQuery("SELECT seq FROM sqlite_sequence WHERE name='houses'")) {
+                var r = q.executeQuery("SELECT seq FROM sqlite_sequence WHERE name='houses'")) {
             return HouseStore.code(r.next() ? r.getLong(1) + 1 : 1);
         }
     }
@@ -55,29 +61,36 @@ record HousePages(HouseStore store) {
     @GetMapping("/options")
     Options options(@RequestParam(defaultValue = "false") boolean deleted) throws SQLException {
         if (deleted) Actor.requireAdmin();
-        return store.tx(false, c -> new Options(
-                distinct(c, deleted, "district"), distinct(c, deleted, "community"),
-                distinct(c, deleted, "orientation"), distinct(c, deleted, "decoration")));
+        return store.tx(
+                false,
+                c -> new Options(
+                        distinct(c, deleted, "district"), distinct(c, deleted, "community"),
+                        distinct(c, deleted, "orientation"), distinct(c, deleted, "decoration")));
     }
 
     private static List<String> distinct(Connection c, boolean deleted, String field) throws SQLException {
         var values = new ArrayList<String>();
-        try (var q = sql(c, "SELECT DISTINCT " + field + " FROM house_index WHERE deleted=? AND " +
-                field + "<>'' ORDER BY " + field, deleted ? 1 : 0); var r = q.executeQuery()) {
+        try (var q = sql(
+                        c,
+                        "SELECT DISTINCT " + field + " FROM house_index WHERE deleted=? AND " + field + "<>'' ORDER BY "
+                                + field,
+                        deleted ? 1 : 0);
+                var r = q.executeQuery()) {
             while (r.next()) values.add(r.getString(1));
         }
         return values;
     }
 
     @GetMapping("/page")
-    Page page(@RequestParam Map<String,String> params) throws SQLException {
+    Page page(@RequestParam Map<String, String> params) throws SQLException {
         var filter = new Filter(params);
         if (filter.deleted) Actor.requireAdmin();
         return store.tx(false, c -> {
             // 分组统计忽略当前状态标签，其他筛选条件保持一致。
             Map<String, Long> counts = filter.statusCounts(c);
             long total = filter.status.isEmpty()
-                    ? counts.values().stream().mapToLong(Long::longValue).sum() : counts.get(filter.status);
+                    ? counts.values().stream().mapToLong(Long::longValue).sum()
+                    : counts.get(filter.status);
             long lastPage = Math.max(1, (total + filter.size - 1) / filter.size);
             int number = (int) Math.min(filter.requested, lastPage);
             List<Long> ids = total == 0 ? List.of() : filter.ids(c, number);
@@ -87,14 +100,14 @@ record HousePages(HouseStore store) {
 
     /** 列名和排序方向只取服务端白名单。用户输入一律由 PreparedStatement 绑定。 */
     static final class Filter {
-        private final Map<String,String> params;
+        private final Map<String, String> params;
         private final boolean deleted;
         private final int requested, size;
         private final String status, order;
         private final List<Object> args = new ArrayList<>();
         private final StringBuilder where = new StringBuilder(" FROM house_index i WHERE i.deleted=?");
 
-        Filter(Map<String,String> params) {
+        Filter(Map<String, String> params) {
             this.params = params;
             deleted = flag("deleted");
             requested = Math.max(1, integer("page", 1));
@@ -102,13 +115,14 @@ record HousePages(HouseStore store) {
             if (size < 1 || size > 50) throw new ApiError(400, "每页显示 1 到 50 条房源");
             status = text("status");
             if (!status.isEmpty() && !STATES.contains(status)) throw new ApiError(400, "房源状态无效");
-            String sort = switch (text("sort")) {
-                case "", "updatedAt" -> "i.updated_at";
-                case "rent" -> "i.rent";
-                case "area" -> "i.area";
-                case "follow" -> "i.follow_at";
-                default -> throw new ApiError(400, "不支持的排序方式");
-            };
+            String sort =
+                    switch (text("sort")) {
+                        case "", "updatedAt" -> "i.updated_at";
+                        case "rent" -> "i.rent";
+                        case "area" -> "i.area";
+                        case "follow" -> "i.follow_at";
+                        default -> throw new ApiError(400, "不支持的排序方式");
+                    };
             order = " ORDER BY " + sort + (flag("asc") ? " ASC" : " DESC") + ",i.id DESC";
             args.add(deleted ? 1 : 0);
             String search = HouseIndex.normalize(text("q"));
@@ -129,7 +143,7 @@ record HousePages(HouseStore store) {
             if (rooms < 0 || rooms > 4) throw new ApiError(400, "户型无效");
             if (rooms > 0) add(rooms == 4 ? "i.bedrooms>=?" : "i.bedrooms=?", rooms);
             switch (text("price")) {
-                case "" -> { }
+                case "" -> {}
                 case "0-1500" -> add("i.rent>0 AND i.rent<?", 1500);
                 case "1500-2500" -> between(1500, 2500);
                 case "2500-4000" -> between(2500, 4000);
@@ -202,7 +216,7 @@ record HousePages(HouseStore store) {
             var result = new LinkedHashMap<String, Long>();
             STATES.forEach(state -> result.put(state, 0L));
             try (var stmt = sql(c, "SELECT i.status,count(*)" + where + " GROUP BY i.status", args.toArray());
-                 var r = stmt.executeQuery()) {
+                    var r = stmt.executeQuery()) {
                 while (r.next()) result.put(r.getString(1), r.getLong(2));
             }
             return result;
@@ -213,8 +227,10 @@ record HousePages(HouseStore store) {
             if (deleted) throw new ApiError(400, "不支持导出回收站");
             if (!status.isEmpty()) add("i.status=?", status);
             args.add(limit);
-            return sql(c, "SELECT (SELECT h.payload FROM houses h WHERE h.id=i.id)" +
-                    where + order + " LIMIT ?", args.toArray());
+            return sql(
+                    c,
+                    "SELECT (SELECT h.payload FROM houses h WHERE h.id=i.id)" + where + order + " LIMIT ?",
+                    args.toArray());
         }
 
         List<Long> ids(Connection c, int page) throws SQLException {
@@ -223,7 +239,7 @@ record HousePages(HouseStore store) {
             args.add(size);
             args.add((long) (page - 1) * size);
             try (var stmt = sql(c, "SELECT i.id" + where + order + " LIMIT ? OFFSET ?", args.toArray());
-                 var r = stmt.executeQuery()) {
+                    var r = stmt.executeQuery()) {
                 while (r.next()) result.add(r.getLong(1));
             }
             return result;

@@ -1,5 +1,13 @@
 package io.zpb.house;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -11,25 +19,21 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.sql.SQLException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
 @RestController
 @RequestMapping("/api/excel")
 record ExcelApi(HouseStore store) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
+
     record Issue(int line, String reason) {}
+
     record Result(List<Integer> accepted, List<Issue> skipped, List<String> sample) {}
 
     private static ResponseEntity<byte[]> download(String name, List<HouseForm> houses) throws IOException {
-        var disposition = ContentDisposition.attachment().filename(name, StandardCharsets.UTF_8).build();
-        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+        var disposition = ContentDisposition.attachment()
+                .filename(name, StandardCharsets.UTF_8)
+                .build();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .header(HttpHeaders.CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                 .body(ExcelWriter.write(houses));
     }
@@ -41,19 +45,19 @@ record ExcelApi(HouseStore store) {
     }
 
     @GetMapping("/export")
-    ResponseEntity<byte[]> export(@RequestParam Map<String,String> params) throws SQLException, IOException {
+    ResponseEntity<byte[]> export(@RequestParam Map<String, String> params) throws SQLException, IOException {
         Actor.requireAdmin();
         var filter = new HousePages.Filter(params);
         // 在同一读快照中完成筛选，不因其他人同时编辑而漏行或重复。
         var result = store.tx(false, c -> {
             var rows = new ArrayList<HouseForm>();
             int chars = 0;
-            try (var q = filter.exportRows(c, 20_001); var r = q.executeQuery()) {
+            try (var q = filter.exportRows(c, 20_001);
+                    var r = q.executeQuery()) {
                 while (r.next()) {
                     String json = r.getString(1);
                     chars += json.length();
-                    if (rows.size() >= 20_000 || chars > 24_000_000)
-                        throw new ApiError(413, "结果过多，请按区县或小区筛选后分批导出");
+                    if (rows.size() >= 20_000 || chars > 24_000_000) throw new ApiError(413, "结果过多，请按区县或小区筛选后分批导出");
                     rows.add(JSON.readValue(json, HouseForm.class));
                 }
             }
@@ -80,7 +84,7 @@ record ExcelApi(HouseStore store) {
     private Result check(List<ExcelRows.Row> rows, Set<Integer> selected) throws SQLException {
         return store.tx(true, c -> {
             var result = new Result(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
-            var seen = new HashMap<List<String>,Integer>();
+            var seen = new HashMap<List<String>, Integer>();
             try (var ctl = c.createStatement()) {
                 if (selected == null) ctl.execute("SAVEPOINT preview");
                 for (var row : rows) {

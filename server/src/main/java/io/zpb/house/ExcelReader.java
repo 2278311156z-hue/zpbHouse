@@ -1,10 +1,7 @@
 package io.zpb.house;
 
-import org.springframework.web.multipart.MultipartFile;
+import static javax.xml.stream.XMLStreamConstants.*;
 
-import javax.xml.stream.XMLInputFactory;
-import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -13,15 +10,17 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipInputStream;
-
-import static javax.xml.stream.XMLStreamConstants.*;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
+import org.springframework.web.multipart.MultipartFile;
 
 /** 只读模板中的一张工作表，不解释公式、宏、超链接或外部资源。 */
 final class ExcelReader {
-    private static final Set<String> PARTS = Set.of("xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/sharedStrings.xml");
+    private static final Set<String> PARTS =
+            Set.of("xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/sharedStrings.xml");
     private final XMLInputFactory factory = XMLInputFactory.newFactory();
     private final List<String> strings = new ArrayList<>();
 
@@ -38,11 +37,12 @@ final class ExcelReader {
     }
 
     List<ExcelRows.Row> read(MultipartFile file) {
-        if (file.isEmpty() || file.getOriginalFilename() == null ||
-                !file.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".xlsx")) throw invalid();
+        if (file.isEmpty()
+                || file.getOriginalFilename() == null
+                || !file.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".xlsx")) throw invalid();
         if (file.getSize() > 5 * 1024 * 1024) throw new ApiError(413, "请选择 5 MB 以内的表格");
         try (var zip = new ZipInputStream(file.getInputStream())) {
-            var parts = new HashMap<String,byte[]>();
+            var parts = new HashMap<String, byte[]>();
             int entries = 0, remaining = 24 * 1024 * 1024;
             for (var e = zip.getNextEntry(); e != null; e = zip.getNextEntry()) {
                 if (++entries > 150) throw invalid();
@@ -101,37 +101,40 @@ final class ExcelReader {
     private static int column(String ref) {
         if (ref == null || !ref.matches("[A-Z]{1,3}[0-9]{1,7}")) throw invalid();
         int n = 0;
-        for (int i=0; i<ref.length() && ref.charAt(i)>='A'; i++) n = n * 26 + ref.charAt(i) - 'A' + 1;
+        for (int i = 0; i < ref.length() && ref.charAt(i) >= 'A'; i++) n = n * 26 + ref.charAt(i) - 'A' + 1;
         return n;
     }
 
     private List<ExcelRows.Row> sheet(XMLStreamReader xml) throws XMLStreamException {
-        var headers = new HashMap<Integer,String>();
+        var headers = new HashMap<Integer, String>();
         var rows = new ArrayList<ExcelRows.Row>();
         int line = 0, chars = 0, cells = 0, col = 0;
-        var fields = new HashMap<String,String>();
+        var fields = new HashMap<String, String>();
         String issue = null, type = null;
         var value = new StringBuilder();
         while (xml.hasNext()) {
             int kind = xml.next();
             if (kind == DTD) throw invalid();
-            if (kind == START_ELEMENT) switch (xml.getLocalName()) {
-                case "row" -> {
-                    int n = Integer.parseInt(attr(xml, "r"));
-                    if (n <= line || (line == 0 && n != 1)) throw invalid();
-                    line = n;
-                    fields = new HashMap<>();
-                    issue = null;
+            if (kind == START_ELEMENT)
+                switch (xml.getLocalName()) {
+                    case "row" -> {
+                        int n = Integer.parseInt(attr(xml, "r"));
+                        if (n <= line || (line == 0 && n != 1)) throw invalid();
+                        line = n;
+                        fields = new HashMap<>();
+                        issue = null;
+                    }
+                    case "c" -> {
+                        if (++cells > 120_000) throw new ApiError(413, "表格太大，请拆分或清理空白行");
+                        col = column(attr(xml, "r"));
+                        type = attr(xml, "t");
+                        value.setLength(0);
+                    }
+                    case "f" -> {
+                        issue = "含公式，请粘贴为值后导入";
+                    }
+                    case "v", "t" -> value.append(xml.getElementText());
                 }
-                case "c" -> {
-                    if (++cells > 120_000) throw new ApiError(413, "表格太大，请拆分或清理空白行");
-                    col = column(attr(xml, "r"));
-                    type = attr(xml, "t");
-                    value.setLength(0);
-                }
-                case "f" -> issue = "含公式，请粘贴为值后导入";
-                case "v", "t" -> value.append(xml.getElementText());
-            }
             if (kind != END_ELEMENT) continue;
             if ("c".equals(xml.getLocalName())) {
                 String v = value.toString();
@@ -139,7 +142,7 @@ final class ExcelReader {
                 else if ("e".equals(type) || "b".equals(type)) issue = "单元格中有错误或布尔值";
                 else if (!v.isBlank() && (type == null || type.equals("n"))) {
                     var n = new BigDecimal(v);
-                    if (Math.abs((long)n.scale()) > 30 || n.precision() > 30) throw invalid();
+                    if (Math.abs((long) n.scale()) > 30 || n.precision() > 30) throw invalid();
                     // 表格软件可能将 98.01 写成 98.01000000000001。只吸收数值单元格一个浮点间隔内的尾差，
                     // 不把实际填了三位小数的租金或面积四舍五入，也不处理电话、楼栋等文本列。
                     String key = headers.get(col);

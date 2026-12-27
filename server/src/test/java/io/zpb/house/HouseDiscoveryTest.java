@@ -1,7 +1,6 @@
 package io.zpb.house;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
 
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -12,8 +11,8 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-
-import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class HouseDiscoveryTest {
     private static final String NONCE = "0123456789abcdef0123456789abcdef";
@@ -63,16 +62,31 @@ class HouseDiscoveryTest {
         var lan = example();
         var peer = new InetSocketAddress("192.168.3.145", 55000);
         assertEquals(NONCE, HouseDiscovery.requestNonce(lan, packet(REQUEST, peer)));
-        for (String text : new String[]{REQUEST + "\n", REQUEST.substring(1), REQUEST.toUpperCase(),
-                REQUEST.replace("DISCOVER", "Discover"), REQUEST.replace("/1", "/2"), REQUEST.replace('f', 'g')}) {
+        for (String text : new String[] {
+            REQUEST + "\n",
+            REQUEST.substring(1),
+            REQUEST.toUpperCase(),
+            REQUEST.replace("DISCOVER", "Discover"),
+            REQUEST.replace("/1", "/2"),
+            REQUEST.replace('f', 'g')
+        }) {
             assertNull(HouseDiscovery.requestNonce(lan, packet(text, peer)));
         }
-        for (String ip : new String[]{"192.168.4.145", "192.168.3.126", "192.168.3.128", "192.168.3.255",
-                "127.0.0.1", "::1", "10.1.1.2", "255.255.255.255"}) {
+        for (String ip : new String[] {
+            "192.168.4.145",
+            "192.168.3.126",
+            "192.168.3.128",
+            "192.168.3.255",
+            "127.0.0.1",
+            "::1",
+            "10.1.1.2",
+            "255.255.255.255"
+        }) {
             assertNull(HouseDiscovery.requestNonce(lan, packet(REQUEST, new InetSocketAddress(ip, 55000))));
         }
-        for (int port : new int[]{0, 53, 9281}) {
-            assertNull(HouseDiscovery.requestNonce(lan, packet(REQUEST, new InetSocketAddress(peer.getAddress(), port))));
+        for (int port : new int[] {0, 53, 9281}) {
+            assertNull(
+                    HouseDiscovery.requestNonce(lan, packet(REQUEST, new InetSocketAddress(peer.getAddress(), port))));
         }
     }
 
@@ -95,7 +109,7 @@ class HouseDiscoveryTest {
         var local = new InetSocketAddress("127.0.0.1", 0);
         var db = new Db(dir.toString());
         try (var service = new HouseDiscovery(db, Lan.loopback());
-             var client = new DatagramSocket(local)) {
+                var client = new DatagramSocket(local)) {
             InetSocketAddress target;
             try (var occupied = new DatagramSocket(local)) {
                 target = (InetSocketAddress) occupied.getLocalSocketAddress();
@@ -115,7 +129,8 @@ class HouseDiscoveryTest {
             client.send(packet(REQUEST, target));
             client.receive(received);
             assertEquals(target, received.getSocketAddress());
-            assertEquals("QIJU-HOUSE/1 HERE " + NONCE + " " + service.instanceId() + " 12345",
+            assertEquals(
+                    "QIJU-HOUSE/1 HERE " + NONCE + " " + service.instanceId() + " 12345",
                     new String(buf, 0, received.getLength(), StandardCharsets.US_ASCII));
             service.close();
             assertFalse(service.listening());

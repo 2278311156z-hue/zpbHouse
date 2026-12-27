@@ -18,9 +18,9 @@ record Lan(Inet4Address bind, int prefixLength) {
     // Windows 可能把 Hyper-V 虚拟交换机报告为物理网卡，需要结合名称识别。
     private static final Pattern EXCLUDED = Pattern.compile(
             "virtual|hyper[- ]?v|wsl|vethernet|veth|vmware|vmnet|vbox|virbr|bridge|docker|podman|container|"
-            + "vpn|tunnel|wireguard|wintun|tailscale|zerotier|hamachi|anyconnect|globalprotect|fortinet|"
-            + "clash|mihomo|loopback|miniport|npcap|wi-fi direct|虚拟|回环|隧道|网桥|"
-            + "(?:^|\\s)(?:u?tun|tap|wg|br-|cni|ppp)(?:\\d|\\s|-|$)");
+                    + "vpn|tunnel|wireguard|wintun|tailscale|zerotier|hamachi|anyconnect|globalprotect|fortinet|"
+                    + "clash|mihomo|loopback|miniport|npcap|wi-fi direct|虚拟|回环|隧道|网桥|"
+                    + "(?:^|\\s)(?:u?tun|tap|wg|br-|cni|ppp)(?:\\d|\\s|-|$)");
     private static final Pattern WIRELESS = Pattern.compile("wireless|wi[- ]?fi|wlan|802\\.11|无线|^wl");
     private static final Pattern WIRED = Pattern.compile("ethernet|gbe|以太网|有线|^(?:eth|en|lan)");
 
@@ -33,7 +33,11 @@ record Lan(Inet4Address bind, int prefixLength) {
                     for (var assigned : nic.getInterfaceAddresses()) {
                         var address = assigned.getAddress();
                         if (address instanceof Inet4Address ip && !ip.equals(assigned.getBroadcast())) {
-                            candidates.add(new Candidate(nic.getName(), nic.getDisplayName(), nic.getIndex(), ip,
+                            candidates.add(new Candidate(
+                                    nic.getName(),
+                                    nic.getDisplayName(),
+                                    nic.getIndex(),
+                                    ip,
                                     assigned.getNetworkPrefixLength()));
                         }
                     }
@@ -57,16 +61,19 @@ record Lan(Inet4Address bind, int prefixLength) {
     }
 
     static Lan select(List<Candidate> candidates) {
-        return candidates.stream().filter(c -> c.priority() >= 0)
+        return candidates.stream()
+                .filter(c -> c.priority() >= 0)
                 .min(Comparator.comparingInt(Candidate::priority)
                         .thenComparingInt(Candidate::index)
-                        .thenComparingLong(c -> Integer.toUnsignedLong(ByteBuffer.wrap(c.ip.getAddress()).getInt())))
-                .map(c -> new Lan(c.ip, c.prefixLength)).orElseGet(Lan::loopback);
+                        .thenComparingLong(c -> Integer.toUnsignedLong(
+                                ByteBuffer.wrap(c.ip.getAddress()).getInt())))
+                .map(c -> new Lan(c.ip, c.prefixLength))
+                .orElseGet(Lan::loopback);
     }
 
     static Lan loopback() {
         try {
-            return new Lan((Inet4Address) InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 32);
+            return new Lan((Inet4Address) InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 32);
         } catch (UnknownHostException impossible) {
             throw new AssertionError(impossible);
         }
@@ -100,11 +107,12 @@ record Lan(Inet4Address bind, int prefixLength) {
             peer = (peer << 8) | value;
         }
         // 即使系统分配的掩码过宽，也将访问限制在对应的私网地址范围内。
-        int privatePrefix = switch (Byte.toUnsignedInt(bind.getAddress()[0])) {
-            case 10 -> 8;
-            case 172 -> 12;
-            default -> 16;
-        };
+        int privatePrefix =
+                switch (Byte.toUnsignedInt(bind.getAddress()[0])) {
+                    case 10 -> 8;
+                    case 172 -> 12;
+                    default -> 16;
+                };
         int mask = -1 << (32 - Math.max(prefixLength, privatePrefix));
         return (peer & mask) == (ByteBuffer.wrap(bind.getAddress()).getInt() & mask);
     }

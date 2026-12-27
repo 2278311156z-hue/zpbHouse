@@ -1,25 +1,22 @@
 package io.zpb.house;
 
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import org.slf4j.LoggerFactory;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
-import org.springframework.web.bind.annotation.*;
-import org.springframework.web.filter.OncePerRequestFilter;
-
 import java.io.IOException;
 import java.util.List;
-import java.util.Set;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/backups")
 final class BackupApi {
     record State(List<BackupFiles.Item> items, String pending, String busy, String message, String error) {}
+
     private final BackupFiles files;
     private String busy = "", message = "", error = "";
 
@@ -34,7 +31,9 @@ final class BackupApi {
         if (!Lan.local(req.getRemoteAddr())) throw new ApiError(403, "请在服务端本机打开客户端进行恢复");
     }
 
-    boolean pending() { return files.hasPending(); }
+    boolean pending() {
+        return files.hasPending();
+    }
 
     @GetMapping
     synchronized State state() throws IOException {
@@ -43,7 +42,9 @@ final class BackupApi {
     }
 
     @FunctionalInterface
-    private interface Work { void run() throws Exception; }
+    private interface Work {
+        void run() throws Exception;
+    }
 
     // 调度、手动备份和恢复串行处理。耗时工作不占用请求线程，也不阻塞授权定时检查。
     private synchronized void start(String task, Work work, String success) {
@@ -59,13 +60,16 @@ final class BackupApi {
                     }
                 }
             } catch (Exception ex) {
-                LoggerFactory.getLogger(BackupApi.class).error("{}失败 [{}]", task, ex.getClass().getSimpleName());
+                LoggerFactory.getLogger(BackupApi.class)
+                        .error("{}失败 [{}]", task, ex.getClass().getSimpleName());
                 synchronized (this) {
                     error = task + "失败，请检查备份、照片文件和磁盘空间。";
                     message = "";
                 }
             } finally {
-                synchronized (this) { busy = ""; }
+                synchronized (this) {
+                    busy = "";
+                }
             }
         });
     }
@@ -98,30 +102,5 @@ final class BackupApi {
         message = "已撤销恢复，继续使用当前数据。";
         error = "";
         return state();
-    }
-}
-
-/** 等待重启期间防止其他人继续写入随后会回退的数据。允许登录和撤销恢复。 */
-@Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 11)
-final class BackupWriteGate extends OncePerRequestFilter {
-    private static final Set<String> ALLOWED = Set.of("POST /api/login", "POST /api/logout",
-            "POST /api/license/activate", "DELETE /api/backups/pending");
-    private final BackupApi backups;
-
-    BackupWriteGate(BackupApi backups) { this.backups = backups; }
-
-    @Override protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
-            throws ServletException, IOException {
-        if (!"GET".equals(req.getMethod()) && !"HEAD".equals(req.getMethod()) &&
-                !ALLOWED.contains(req.getMethod() + " " + req.getRequestURI()) && backups.pending()) {
-            res.setStatus(409);
-            res.setContentType("application/json;charset=UTF-8");
-            res.getWriter().write("""
-                    {"code":"RESTORE_PENDING","message":"服务端等待恢复备份，暂时只读。请联系管理员重启服务或撤销恢复。"}
-                    """);
-            return;
-        }
-        chain.doFilter(req, res);
     }
 }

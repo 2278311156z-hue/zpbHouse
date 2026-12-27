@@ -1,12 +1,6 @@
 package io.zpb.house;
 
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.boot.web.server.context.WebServerInitializedEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.stereotype.Component;
-
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -25,6 +19,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.web.server.context.WebServerInitializedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
 
 /** 仅响应当前业务网段的客户端查询，不主动广播。发现结果不参与登录和授权判断。 */
 @Component
@@ -73,7 +72,9 @@ final class HouseDiscovery implements AutoCloseable {
     }
 
     static boolean eligible(Lan lan, boolean demo, int httpPort, String address) {
-        return !demo && httpPort == 9280 && lan.lanAvailable()
+        return !demo
+                && httpPort == 9280
+                && lan.lanAvailable()
                 && ("0.0.0.0".equals(address) || lan.host().equals(address));
     }
 
@@ -134,8 +135,11 @@ final class HouseDiscovery implements AutoCloseable {
 
     static String requestNonce(Lan lan, DatagramPacket packet) {
         int port = packet.getPort();
-        if (packet.getLength() != LENGTH || port < 1024 || port == UDP_PORT ||
-                !(packet.getAddress() instanceof Inet4Address from) || !lan.allows(from.getHostAddress())) return null;
+        if (packet.getLength() != LENGTH
+                || port < 1024
+                || port == UDP_PORT
+                || !(packet.getAddress() instanceof Inet4Address from)
+                || !lan.allows(from.getHostAddress())) return null;
         if (lan.prefixLength() < 31) {
             int hosts = -1 >>> lan.prefixLength();
             int host = ByteBuffer.wrap(from.getAddress()).getInt() & hosts;

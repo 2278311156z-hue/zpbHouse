@@ -1,14 +1,13 @@
 package io.zpb.house;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
 /** 只有服务端进程读写数据库，调用者用 try-with-resources 关闭独立连接。 */
 @Component
@@ -18,8 +17,9 @@ public final class Db {
     final String restoreResult;
 
     public Db(@Value("${house.dir:}") String location) throws IOException, SQLException {
-        Path data = location.isBlank() ? Path.of(System.getProperty("user.home"), ".zpb",
-                Application.DEMO ? "house-demo" : "house") : Path.of(location);
+        Path data = location.isBlank()
+                ? Path.of(System.getProperty("user.home"), ".zpb", Application.DEMO ? "house-demo" : "house")
+                : Path.of(location);
         dir = Files.createDirectories(data.toAbsolutePath().normalize());
         var edition = dir.resolve("edition.txt");
         String expected = Application.DEMO ? "demo" : "prod";
@@ -29,9 +29,11 @@ public final class Db {
         }
         url = "jdbc:sqlite:" + dir.resolve("house.db");
         restoreResult = new BackupFiles(this).restore();
-        try (var conn = open(); var sql = conn.createStatement()) {
+        try (var conn = open();
+                var sql = conn.createStatement()) {
             sql.execute("PRAGMA journal_mode=WAL");
-            sql.execute("""
+            sql.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS users (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         name TEXT NOT NULL,

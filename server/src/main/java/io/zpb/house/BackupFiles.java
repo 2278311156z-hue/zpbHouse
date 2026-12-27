@@ -1,6 +1,8 @@
 package io.zpb.house;
 
-import org.slf4j.LoggerFactory;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -21,14 +23,12 @@ import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.regex.Pattern;
-
-import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
-import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
-import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import org.slf4j.LoggerFactory;
 
 /** 快照只含完整业务库和它引用的照片，不包含授权、日志、程序配置或备份自身。 */
 final class BackupFiles {
     record Item(String id, String kind, long createdAt, long size) {}
+
     private static final Pattern ID = Pattern.compile("([0-9]{13})-(auto|manual|safety)-[a-f0-9]{12}");
     private static final String FORMAT = Application.DEMO ? "qiju-demo-1" : "qiju-prod-1";
     private static final String DB = "house.db", INDEX = "manifest.properties", SIZE = "summary.txt";
@@ -46,8 +46,13 @@ final class BackupFiles {
         if (!ok) throw new IOException("房管备份内容不完整或格式不符");
     }
 
-    private static boolean directory(Path dir) { return Files.isDirectory(dir, NOFOLLOW_LINKS); }
-    private static boolean file(Path path) { return Files.isRegularFile(path, NOFOLLOW_LINKS); }
+    private static boolean directory(Path dir) {
+        return Files.isDirectory(dir, NOFOLLOW_LINKS);
+    }
+
+    private static boolean file(Path path) {
+        return Files.isRegularFile(path, NOFOLLOW_LINKS);
+    }
 
     private Path folder(String id) throws IOException {
         check(directory(root) && ID.matcher(id).matches());
@@ -60,7 +65,9 @@ final class BackupFiles {
         var manifest = dir.resolve(INDEX);
         check(file(manifest));
         var properties = new Properties();
-        try (var in = Files.newInputStream(manifest)) { properties.load(in); }
+        try (var in = Files.newInputStream(manifest)) {
+            properties.load(in);
+        }
         check(FORMAT.equals(properties.getProperty("format")));
         return properties;
     }
@@ -81,8 +88,7 @@ final class BackupFiles {
                     check(file(text) && file(dir.resolve(INDEX)) && file(dir.resolve(DB)));
                     var summary = Files.readString(text).split(" ");
                     check(summary.length == 2 && FORMAT.equals(summary[0]));
-                    items.add(new Item(id, match.group(2), Long.parseLong(match.group(1)),
-                            Long.parseLong(summary[1])));
+                    items.add(new Item(id, match.group(2), Long.parseLong(match.group(1)), Long.parseLong(summary[1])));
                 } catch (IOException | IllegalArgumentException invalid) {
                     LoggerFactory.getLogger(BackupFiles.class).warn("备份清单不可用，已跳过 {}", id);
                 }
@@ -92,8 +98,13 @@ final class BackupFiles {
         return items;
     }
 
-    boolean hasPending() { return directory(root) && file(pending); }
-    String pendingId() throws IOException { return hasPending() ? Files.readString(pending).trim() : ""; }
+    boolean hasPending() {
+        return directory(root) && file(pending);
+    }
+
+    String pendingId() throws IOException {
+        return hasPending() ? Files.readString(pending).trim() : "";
+    }
 
     private static String digest(Path path) throws IOException {
         check(file(path));
@@ -111,17 +122,25 @@ final class BackupFiles {
     private static List<String> validateDatabase(Path snapshot) throws SQLException, IOException {
         check(file(snapshot));
         var photos = new ArrayList<String>();
-        try (var c = DriverManager.getConnection("jdbc:sqlite:" + snapshot); var s = c.createStatement()) {
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + snapshot);
+                var s = c.createStatement()) {
             s.execute("PRAGMA query_only=ON");
             try (var r = s.executeQuery("PRAGMA integrity_check")) {
                 check(r.next() && "ok".equals(r.getString(1)));
             }
-            try (var r = s.executeQuery("PRAGMA foreign_key_check")) { check(!r.next()); }
-            try (var r = s.executeQuery("SELECT 1 FROM users WHERE admin=1 AND enabled=1")) { check(r.next()); }
-            try (var r = s.executeQuery("""
+            try (var r = s.executeQuery("PRAGMA foreign_key_check")) {
+                check(!r.next());
+            }
+            try (var r = s.executeQuery("SELECT 1 FROM users WHERE admin=1 AND enabled=1")) {
+                check(r.next());
+            }
+            try (var r = s.executeQuery(
+                    """
                     SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
                     ('houses','house_history','house_photos','house_follows','address_community','leases','lease_payments')
-                    """)) { check(r.next() && r.getInt(1) == 7); }
+                    """)) {
+                check(r.next() && r.getInt(1) == 7);
+            }
             // 移除照片是软删除，保留历史文件及回收站内容。路径只从校验过的服务端 UUID 生成。
             try (var r = s.executeQuery("SELECT storage_key FROM house_photos")) {
                 while (r.next()) {
@@ -137,7 +156,9 @@ final class BackupFiles {
 
     private static void copyPhoto(Path source, Path previous, Path target) throws IOException {
         // 不能链接到在线文件。只在独立备份之间复用同名且内容一致的只读照片。
-        if (previous != null && file(previous) && !Files.isSameFile(previous, source)
+        if (previous != null
+                && file(previous)
+                && !Files.isSameFile(previous, source)
                 && Files.mismatch(source, previous) == -1) {
             try {
                 Files.createLink(target, previous);
@@ -160,7 +181,8 @@ final class BackupFiles {
         var temp = Files.createTempDirectory(root, ".building-");
         var snapshot = temp.resolve(DB);
         try {
-            try (var c = db.open(); var q = c.prepareStatement("VACUUM INTO ?")) {
+            try (var c = db.open();
+                    var q = c.prepareStatement("VACUUM INTO ?")) {
                 q.setString(1, snapshot.toString());
                 q.execute();
             }
@@ -182,7 +204,9 @@ final class BackupFiles {
                 size += Files.size(target);
             }
             Files.writeString(temp.resolve(SIZE), FORMAT + " " + size);
-            try (var out = Files.newOutputStream(temp.resolve(INDEX))) { manifest.store(out, "Qiju"); }
+            try (var out = Files.newOutputStream(temp.resolve(INDEX))) {
+                manifest.store(out, "Qiju");
+            }
             Files.move(temp, root.resolve(id), ATOMIC_MOVE);
             return new Item(id, kind, now, size);
         } finally {
@@ -214,10 +238,13 @@ final class BackupFiles {
         var zone = ZoneId.of("Asia/Shanghai");
         LocalDate today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
         var automatic = list().stream().filter(x -> x.kind().equals("auto")).toList();
-        if (automatic.stream().noneMatch(x ->
-                Instant.ofEpochMilli(x.createdAt()).atZone(zone).toLocalDate().equals(today))) {
-            try (var c = db.open(); var q = c.createStatement();
-                 var users = q.executeQuery("SELECT 1 FROM users WHERE admin=1 AND enabled=1")) {
+        if (automatic.stream().noneMatch(x -> Instant.ofEpochMilli(x.createdAt())
+                .atZone(zone)
+                .toLocalDate()
+                .equals(today))) {
+            try (var c = db.open();
+                    var q = c.createStatement();
+                    var users = q.executeQuery("SELECT 1 FROM users WHERE admin=1 AND enabled=1")) {
                 if (!users.next()) return;
             }
             create("auto", now, null);
@@ -231,8 +258,7 @@ final class BackupFiles {
         var snapshot = dir.resolve(DB);
         check(digest(snapshot).equals(manifest.getProperty(DB)));
         var names = validateDatabase(snapshot);
-        for (var name : names)
-            check(digest(dir.resolve("photos").resolve(name)).equals(manifest.getProperty(name)));
+        for (var name : names) check(digest(dir.resolve("photos").resolve(name)).equals(manifest.getProperty(name)));
         return names;
     }
 
@@ -243,7 +269,9 @@ final class BackupFiles {
         try {
             Files.writeString(temp, id);
             Files.move(temp, pending, ATOMIC_MOVE);
-        } finally { Files.deleteIfExists(temp); }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 
     void cancel() throws IOException {
@@ -256,7 +284,9 @@ final class BackupFiles {
             Files.copy(source, temp, REPLACE_EXISTING);
             check(Files.mismatch(source, temp) == -1);
             Files.move(temp, target, ATOMIC_MOVE, REPLACE_EXISTING);
-        } finally { Files.deleteIfExists(temp); }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 
     /** 只在服务刚启动、尚无业务连接和会话时执行。一次性消费恢复请求，失败也不会反复覆盖。 */
@@ -279,8 +309,9 @@ final class BackupFiles {
             try {
                 Files.copy(source.resolve(DB), staged, REPLACE_EXISTING);
                 check(digest(staged).equals(index(source).getProperty(DB)));
-                try (var c = db.open(); var q = c.createStatement();
-                     var mode = q.executeQuery("PRAGMA journal_mode=DELETE")) {
+                try (var c = db.open();
+                        var q = c.createStatement();
+                        var mode = q.executeQuery("PRAGMA journal_mode=DELETE")) {
                     check(mode.next() && "delete".equalsIgnoreCase(mode.getString(1)));
                 }
                 for (var ext : List.of("-wal", "-shm", "-journal"))
@@ -302,9 +333,12 @@ final class BackupFiles {
                     if (file(original)) restorePhoto(original, photos.resolve(name));
                 }
                 throw failure;
-            } finally { Files.deleteIfExists(staged); }
+            } finally {
+                Files.deleteIfExists(staged);
+            }
         } catch (Exception failure) {
-            LoggerFactory.getLogger(BackupFiles.class).error("恢复备份失败 [{}]", failure.getClass().getSimpleName());
+            LoggerFactory.getLogger(BackupFiles.class)
+                    .error("恢复备份失败 [{}]", failure.getClass().getSimpleName());
             return "恢复失败，仍使用原数据库。请检查备份和磁盘空间。";
         }
     }
