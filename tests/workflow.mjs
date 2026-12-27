@@ -6,15 +6,11 @@ import {existsSync,mkdtempSync,openSync,readdirSync,readFileSync} from 'node:fs'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {resolve} from 'node:path'
-import {createServer} from 'node:net'
+import { randomPort } from './test-port.mjs'
 process.chdir(resolve(import.meta.dirname,'..'))
 const prod=process.argv.includes('--production')
 const work=mkdtempSync('.tools/qa-')
-const listener=createServer()
-listener.listen(0,'127.0.0.1')
-await once(listener,'listening')
-const port=listener.address().port
-listener.close()
+const port = await randomPort()
 const origin='http://127.0.0.1:'+port
 const log=openSync(work+'/log.txt','a')
 const jar=!prod?'.demo/demo.jar':process.argv.includes('--staged')?'server/target/server.jar':'release/HouseServer/app/server.jar'

@@ -5,17 +5,13 @@ import {mkdtempSync,openSync,readdirSync,readFileSync,writeFileSync} from 'node:
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {resolve} from 'node:path'
-import {createServer} from 'node:net'
+import { randomPort } from './test-port.mjs'
 import {request} from '../../zpbLicense/e2e/node_modules/playwright-core/index.mjs'
 
 process.chdir(resolve(import.meta.dirname,'..'))
 const work=mkdtempSync('.tools/recovery-')
 const log=openSync(work+'/log.txt','a')
-const server=createServer()
-server.listen(0,'127.0.0.1')
-await once(server,'listening')
-const port=server.address().port
-await new Promise(resolve=>server.close(resolve))
+const port = await randomPort()
 const origin='http://127.0.0.1:'+port
 let proc,exited
 async function start(){

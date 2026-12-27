@@ -6,14 +6,10 @@ import {mkdtempSync,openSync,readdirSync,readFileSync} from 'node:fs'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {resolve} from 'node:path'
-import {createServer} from 'node:net'
+import { randomPort } from './test-port.mjs'
 process.chdir(resolve(import.meta.dirname,'..'))
 const work=mkdtempSync('.tools/qa-gallery-')
-const listener=createServer()
-listener.listen(0,'127.0.0.1')
-await once(listener,'listening')
-const port=listener.address().port
-listener.close()
+const port = await randomPort()
 const origin='http://127.0.0.1:'+port
 const log=openSync(work+'/service.log','a')
 const proc=spawn('.tools/runtime/bin/java.exe',['-Dhouse.stdio=true','-Dserver.port='+port,

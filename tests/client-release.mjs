@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto'
 import {execFileSync,spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {closeSync,existsSync,mkdtempSync,openSync,readFileSync,readdirSync} from 'node:fs'
-import {createServer} from 'node:net'
+import { randomPort } from './test-port.mjs'
 import {resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {request,chromium} from '../../zpbLicense/e2e/node_modules/playwright-core/index.mjs'
@@ -40,11 +40,7 @@ with ZipFile(sys.argv[1]) as src:
 assert.match(String(build),/^\d{14}$/)
 
 const log=openSync(work+'/service.log','a')
-const listener=createServer()
-listener.listen(0,'127.0.0.1')
-await once(listener,'listening')
-const port=listener.address().port
-await new Promise(done=>listener.close(done))
+const port = await randomPort()
 const origin='http://127.0.0.1:'+port
 let proc,exited
 async function start(){

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs'
-import {createServer} from 'node:net'
+import { randomPort } from './test-port.mjs'
 import {basename, dirname, resolve} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -30,16 +30,6 @@ const tools = resolve('.tools')
 const jar = resolve(mode === '--candidate' ? '.tools/capacity.jar' : '.demo/demo.jar')
 const phone = i => String(18000000100 + i)
 const employees = Math.max(...loads)
-
-async function randomPort() {
-  while (true) {
-    const listener = createServer().listen(0, '127.0.0.1')
-    await once(listener, 'listening')
-    const {port} = listener.address()
-    await new Promise(done => listener.close(done))
-    if (port !== 9280 && port !== 19280) return port
-  }
-}
 
 async function withDemo(work, initial, run) {
   const port = await randomPort()
